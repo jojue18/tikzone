@@ -4,9 +4,15 @@
   Referrer-Policy: strict-origin-when-cross-origin
   X-Frame-Options: DENY
   Permissions-Policy: camera=(), microphone=(), geolocation=()
-  Content-Security-Policy: default-src 'self'; script-src 'self' https://www.paypal.com https://*.paypal.com https://*.paypalobjects.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://*.paypal.com https://*.paypalobjects.com; media-src 'self'; connect-src 'self' https://*.paypal.com https://*.paypalobjects.com https://*.braintreegateway.com; frame-src https://*.paypal.com https://*.paypalobjects.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://*.paypal.com
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://*.paypal.com https://*.paypalobjects.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://*.paypal.com https://*.paypalobjects.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://*.paypal.com https://*.paypalobjects.com; media-src 'self'; connect-src 'self' https://*.paypal.com https://*.paypalobjects.com https://*.braintreegateway.com; frame-src https://*.paypal.com https://*.paypalobjects.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://*.paypal.com
+
+/admin
+  X-Robots-Tag: noindex, nofollow
 
 /admin.html
+  X-Robots-Tag: noindex, nofollow
+
+/codigos
   X-Robots-Tag: noindex, nofollow
 
 /codigos.html

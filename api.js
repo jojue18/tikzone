@@ -54,7 +54,11 @@ const randomId = (bytes = 16) => b64u(crypto.getRandomValues(new Uint8Array(byte
 const sha = async (s) => b64u(await crypto.subtle.digest('SHA-256', enc.encode(s)));
 const sameStr = (a, b) => { a = String(a); b = String(b); let d = a.length ^ b.length; for (let i = 0; i < Math.min(a.length, b.length); i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i); return d === 0; };
 const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/;
+const TIKTOK_RE = /^[a-z0-9._]{2,24}$/;
+const DEVICE_RE = /^[A-Za-z0-9_-]{12,128}$/;
 const cleanEmail = (e) => String(e || '').trim().toLowerCase().slice(0, 254);
+const cleanTikTok = (u) => String(u || '').trim().replace(/^@+/, '').toLowerCase();
+const escHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const now = () => Date.now();
 
 // ---------- llaves y tokens (JWT EdDSA) ----------
@@ -125,30 +129,41 @@ function checkNewPassword(pw) {
 // ---------- base de datos ----------
 const one = (env, sql, ...a) => env.DB.prepare(sql).bind(...a).first();
 const run = (env, sql, ...a) => env.DB.prepare(sql).bind(...a).run();
-let schemaReady = false;
+const schemaReady = new WeakSet();
 async function ensureSchema(env) {
-  if (schemaReady) return;
   if (!env.DB) fail(503, 'Falta la base de datos (enlace D1 llamado DB).');
+  if (schemaReady.has(env.DB)) return;
   await env.DB.batch(SCHEMA.map((s) => env.DB.prepare(s)));
-  // columna añadida después (inicio con Discord); ALTER falla si ya existe
-  try { await env.DB.prepare('ALTER TABLE usuarios ADD COLUMN discord TEXT').run(); } catch { /* ya existe */ }
+  // columnas añadidas después; ALTER falla si ya existen
+  for (const col of [
+    'discord TEXT',
+    'tiktok TEXT',
+    'tiktok_at INTEGER',
+    'device_id TEXT',
+    'token_ver INTEGER NOT NULL DEFAULT 0',
+    'regalo_hasta INTEGER NOT NULL DEFAULT 0',
+    'sub_bloqueada TEXT',
+  ]) {
+    try { await env.DB.prepare(`ALTER TABLE usuarios ADD COLUMN ${col}`).run(); } catch { /* ya existe */ }
+  }
   await env.DB.prepare('CREATE UNIQUE INDEX IF NOT EXISTS usuarios_discord ON usuarios (discord)').run();
-  schemaReady = true;
+  await env.DB.prepare('CREATE UNIQUE INDEX IF NOT EXISTS usuarios_tiktok ON usuarios (tiktok)').run();
+  schemaReady.add(env.DB);
 }
 const byEmail = (env, email) => one(env, 'SELECT * FROM usuarios WHERE email = ?', email);
 const byId = (env, id) => one(env, 'SELECT * FROM usuarios WHERE id = ?', String(id || ''));
 
-// Límite de intentos guardado en D1 (los Workers no comparten memoria)
+// Límite de intentos atómico guardado en D1 (los Workers no comparten memoria)
 async function limited(env, k, max, windowMs) {
   const t = now();
-  const r = await one(env, 'SELECT n, t FROM intentos WHERE k = ?', k);
-  if (!r || t - r.t > windowMs) {
-    await run(env, 'INSERT OR REPLACE INTO intentos (k, n, t) VALUES (?, 1, ?)', k, t);
-    if (Math.random() < 0.02) await run(env, 'DELETE FROM intentos WHERE t < ?', t - 864e5);
-    return false;
-  }
-  await run(env, 'UPDATE intentos SET n = n + 1 WHERE k = ?', k);
-  return r.n + 1 > max;
+  await run(
+    env,
+    'INSERT INTO intentos (k, n, t) VALUES (?, 1, ?) ON CONFLICT(k) DO UPDATE SET n = CASE WHEN ? - intentos.t > ? THEN 1 ELSE intentos.n + 1 END, t = CASE WHEN ? - intentos.t > ? THEN ? ELSE intentos.t END',
+    k, t, t, windowMs, t, windowMs, t,
+  );
+  if (Math.random() < 0.02) await run(env, 'DELETE FROM intentos WHERE t < ?', t - 864e5);
+  const r = await one(env, 'SELECT n FROM intentos WHERE k = ?', k);
+  return (Number(r?.n) || 0) > max;
 }
 
 // ---------- estado de la cuenta y licencias ----------
@@ -158,6 +173,7 @@ const status = (u) => ({
   email: u.email,
   google: !!u.google,
   discord: !!u.discord,
+  tiktok: u.tiktok || null,
   password: !!u.hash,
   pro: isPro(u),
   until: Number(u.vip_hasta) || null,
@@ -166,13 +182,24 @@ const status = (u) => ({
 });
 function webToken(env, u) {
   const t = Math.floor(now() / 1000);
-  return sign(env, { sub: u.email, uid: u.id, aud: 'web', iat: t, exp: t + WEB_TOKEN_DAYS * 86400 });
+  return sign(env, { sub: u.email, uid: u.id, tv: Number(u.token_ver) || 0, aud: 'web', iat: t, exp: t + WEB_TOKEN_DAYS * 86400 });
 }
 function appLicense(env, u) {
   const t = Math.floor(now() / 1000);
   const until = Number(u.vip_hasta) || 0;
   const exp = Math.min(t + APP_LICENSE_DAYS * 86400, Math.floor(until / 1000));
-  return sign(env, { sub: u.email, uid: u.id, plan: 'pro', src: u.vip_src || 'paypal', until, aud: 'app', iat: t, exp });
+  return sign(env, {
+    sub: u.email,
+    uid: u.id,
+    plan: 'pro',
+    src: u.vip_src || 'paypal',
+    until,
+    ...(u.tiktok ? { tiktok: u.tiktok, linkedAt: Number(u.tiktok_at) || undefined } : {}),
+    ...(u.device_id ? { did: u.device_id } : {}),
+    aud: 'app',
+    iat: t,
+    exp,
+  });
 }
 const noVip = () => fail(402, 'Tu cuenta no tiene VIP activo. Actívalo en la web de TikZone (8 USD/mes) y vuelve a entrar.');
 
@@ -256,6 +283,17 @@ async function paypal(env, pathname, { method = 'GET', body } = {}) {
   return { ok: r.ok, status: r.status, data };
 }
 
+// Cancela una suscripción en PayPal para que deje de cobrar. Si ya estaba cancelada o caducada, cuenta como hecho.
+async function cancelSub(env, subId, reason) {
+  if (!/^I-[A-Z0-9]{6,40}$/.test(String(subId || ''))) return false;
+  try {
+    const g = await paypal(env, `/v1/billing/subscriptions/${subId}`);
+    if (g.ok && ['CANCELLED', 'EXPIRED'].includes(String(g.data?.status || ''))) return true;
+    const r = await paypal(env, `/v1/billing/subscriptions/${subId}/cancel`, { method: 'POST', body: { reason: String(reason || 'Cancelada por TikZone').slice(0, 120) } });
+    return r.ok || r.status === 422; // 422 SUBSCRIPTION_STATUS_INVALID: PayPal ya la había cancelado
+  } catch { return false; }
+}
+
 // Plan «TikZone VIP» de 8 USD/mes. Si no está en PAYPAL_PLAN_ID, el servidor lo crea él solo la primera
 // vez (con las credenciales de PayPal) y lo guarda en D1, así no hace falta ejecutar nada a mano.
 let planCache = { k: '', v: '' };
@@ -286,28 +324,33 @@ async function syncSubscription(env, subId, expectUid) {
   subId = String(subId || '');
   if (!/^I-[A-Z0-9]{6,40}$/.test(subId)) fail(400, 'Suscripción no válida.');
   const r = await paypal(env, `/v1/billing/subscriptions/${subId}`);
-  if (!r.ok || !r.data) fail(404, 'PayPal no encuentra esa suscripción.');
+  if (!r.ok || !r.data) fail(r.status === 404 ? 404 : 502, 'PayPal no encuentra esa suscripción.');
   const s = r.data;
-  const plan = await planOrEmpty(env);
-  if (plan && s.plan_id !== plan) fail(400, 'La suscripción no es de TikZone VIP.');
+  const plan = await planId(env);
+  if (!plan) fail(503, 'No se pudo verificar el plan de PayPal.');
+  if (s.plan_id !== plan) fail(400, 'La suscripción no es de TikZone VIP.');
   const owner = (await one(env, 'SELECT uid FROM subs WHERE id = ?', subId))?.uid || null;
   const uid = s.custom_id || owner;
   if (expectUid && uid !== expectUid) fail(403, 'Esa suscripción pertenece a otra cuenta.');
   if (owner && owner !== uid) fail(403, 'Esa suscripción pertenece a otra cuenta.');
   const u = await byId(env, uid);
   if (!u) return null;
+  if (u.sub_bloqueada && u.sub_bloqueada === subId) fail(403, 'Esta suscripción fue desactivada por soporte.');
   await run(env, 'INSERT OR IGNORE INTO subs (id, uid) VALUES (?, ?)', subId, u.id);
   const next = Date.parse(s.billing_info?.next_billing_time || '') || 0;
   const last = Date.parse(s.billing_info?.last_payment?.time || '') || 0;
+  const failed = Number(s.billing_info?.failed_payments_count || 0);
   const st = String(s.status || '');
   let hasta = Number(u.vip_hasta) || 0;
   let src = u.vip_src || null;
-  if (st === 'ACTIVE') {
+  const reg = Number(u.regalo_hasta) || 0;
+  if (st === 'ACTIVE' && failed < 2) {
     // pagado hasta el próximo cobro (+ margen); si PayPal aún no da la fecha, un mes desde el último pago
-    hasta = Math.max(hasta, next ? next + GRACE_MS : (last || now()) + 31 * 864e5);
+    hasta = Math.max(hasta, reg, next ? next + GRACE_MS : (last || now()) + 31 * 864e5);
     src = 'paypal';
-  } else if ((st === 'SUSPENDED' || st === 'EXPIRED') && src === 'paypal') {
-    hasta = Math.min(hasta, now());
+  } else if ((st === 'SUSPENDED' || st === 'EXPIRED' || (st === 'ACTIVE' && failed >= 2)) && src === 'paypal') {
+    hasta = reg > now() ? reg : Math.min(hasta, now());
+    if (reg > now()) src = 'regalo';
   }
   // CANCELLED: el VIP sigue hasta el final de lo ya pagado
   await run(env, 'UPDATE usuarios SET vip_hasta = ?, vip_src = ?, sub_id = ?, sub_estado = ? WHERE id = ?', hasta, src, subId, st, u.id);
@@ -434,8 +477,9 @@ async function oauthBack(env, request, url, prov) {
   if (!u) {
     u = await byEmail(env, email);
     if (u) {
-      // mismo correo ya registrado: el proveedor demuestra que es suyo, así que se enlaza (y queda confirmado)
-      await run(env, `UPDATE usuarios SET ${prov} = ?, verificado = 1 WHERE id = ?`, g.id, u.id);
+      // mismo correo ya registrado: si estaba sin verificar se borra la contraseña pendiente para evitar pre-hijacking
+      if (u.verificado) await run(env, `UPDATE usuarios SET ${prov} = ?, verificado = 1 WHERE id = ?`, g.id, u.id);
+      else await run(env, `UPDATE usuarios SET ${prov} = ?, hash = NULL, verificado = 1 WHERE id = ?`, g.id, u.id);
     } else {
       await run(env, `INSERT INTO usuarios (id, email, hash, ${prov}, verificado, creado) VALUES (?, ?, NULL, ?, 1, ?)`, crypto.randomUUID(), email, g.id, now());
     }
@@ -446,7 +490,7 @@ async function oauthBack(env, request, url, prov) {
     await run(env, 'INSERT OR REPLACE INTO enlaces (sid, uid, expira) VALUES (?, ?, ?)', st.sid, u.id, now() + 10 * 60e3);
     const res = isPro(u)
       ? page('Listo', 'Ya puedes cerrar esta pestaña y volver a la app de TikZone.')
-      : page('Tu cuenta aún no tiene VIP', `Entraste como ${email}. Activa el VIP en la web de TikZone y vuelve a la app.`, false);
+      : page('Tu cuenta aún no tiene VIP', `Entraste como ${escHtml(email)}. Activa el VIP en la web de TikZone y vuelve a la app.`, false);
     res.headers.append('set-cookie', clear);
     return res;
   }
@@ -458,7 +502,7 @@ async function auth(env, request) {
   const m = /^Bearer (.+)$/.exec(request.headers.get('authorization') || '');
   const d = m && (await verify(env, m[1], 'web'));
   const u = d && (await byId(env, d.uid));
-  if (!u) fail(401, 'Tu sesión ha caducado. Vuelve a entrar.');
+  if (!u || Number(d.tv || 0) !== Number(u.token_ver || 0)) fail(401, 'Tu sesión ha caducado. Vuelve a entrar.');
   return u;
 }
 
@@ -474,8 +518,15 @@ async function admin(env, request) {
 const adminRow = (u) => ({ ...status(u), creado: Number(u.creado) || null });
 const DAY = 864e5;
 
+async function bindDevice(env, u, rawDeviceId) {
+  if (!DEVICE_RE.test(String(rawDeviceId || ''))) return u;
+  const did = await sha(String(rawDeviceId));
+  await run(env, 'UPDATE usuarios SET device_id = ? WHERE id = ?', did, u.id);
+  return { ...u, device_id: did };
+}
+
 const routes = {
-  'GET /api/salud': async (env) => ({ ok: true, llave: await keys(env).then(() => 'ok', (e) => (/Falta/.test(e.message) ? 'falta' : /no es la de/.test(e.message) ? 'otra' : 'mal copiada')), paypal: !!(env.PAYPAL_CLIENT_ID && env.PAYPAL_SECRET && await planOrEmpty(env)), google: googleOn(env), discord: discordOn(env), correo: mailOn(env), env: env.PAYPAL_ENV === 'live' ? 'live' : 'sandbox' }),
+  'GET /api/salud': async (env) => ({ ok: await keys(env).then(() => true, () => false), paypal: !!(env.PAYPAL_CLIENT_ID && env.PAYPAL_SECRET && await planOrEmpty(env)), google: googleOn(env), discord: discordOn(env), correo: mailOn(env) }),
   // Solo datos públicos: el Client ID de PayPal es público por diseño; los secretos nunca salen
   'GET /api/config': async (env) => ({ paypalClientId: env.PAYPAL_CLIENT_ID || '', paypalPlanId: await planOrEmpty(env), paypalEnv: env.PAYPAL_ENV === 'live' ? 'live' : 'sandbox', price: PRICE, google: googleOn(env), discord: discordOn(env), registro: mailOn(env) }),
 
@@ -522,16 +573,16 @@ const routes = {
     const u = await byEmail(env, email);
     if (!u) fail(400, 'El código ha caducado o no existe. Pide uno nuevo.');
     await useCode(env, email, 'recuperar', body.codigo);
-    await run(env, 'UPDATE usuarios SET hash = ?, verificado = 1 WHERE id = ?', await hashPassword(pw), u.id);
+    await run(env, 'UPDATE usuarios SET hash = ?, verificado = 1, token_ver = token_ver + 1 WHERE id = ?', await hashPassword(pw), u.id);
     const v = await byId(env, u.id);
     return { token: await webToken(env, v), cuenta: status(v) };
   },
 
   // La web y la app entran por aquí. Con app:true devuelve la licencia (solo con VIP activo).
   'POST /api/entrar': async (env, { body, ip }) => {
-    if (await limited(env, `login:${ip}`, 12, 60e3)) fail(429, 'Demasiados intentos. Espera un minuto.');
     const email = cleanEmail(body.email);
-    const u = await byEmail(env, email);
+    if (await limited(env, `login:${ip}`, 12, 60e3) || (email && await limited(env, `login_em:${email}`, 12, 60e3))) fail(429, 'Demasiados intentos. Espera un minuto.');
+    let u = await byEmail(env, email);
     const ok = await checkPassword(body.password, u?.hash);
     if (u && !u.hash && otherLogin(u)) fail(401, `Esta cuenta se creó con ${otherLogin(u)}. Entra con «Continuar con ${otherLogin(u)}».`);
     if (!u || !ok) fail(401, 'Correo o contraseña incorrectos.');
@@ -541,6 +592,7 @@ const routes = {
     }
     if (body.app) {
       if (!isPro(u)) noVip();
+      u = await bindDevice(env, u, body.deviceId);
       return { licencia: await appLicense(env, u), cuenta: status(u) };
     }
     return { token: await webToken(env, u), cuenta: status(u) };
@@ -550,9 +602,14 @@ const routes = {
   'POST /api/renovar': async (env, { body, ip }) => {
     if (await limited(env, `renew:${ip}`, 30, 60e3)) fail(429, 'Demasiados intentos.');
     const d = await verify(env, body.licencia, 'app');
-    const u = d && (await byId(env, d.uid));
+    let u = d && (await byId(env, d.uid));
     if (!u) fail(401, 'Licencia no válida. Vuelve a iniciar sesión.');
+    const reqDid = DEVICE_RE.test(String(body.deviceId || '')) ? await sha(String(body.deviceId)) : '';
+    if (u.device_id && ((d.did && d.did !== u.device_id) || (reqDid && reqDid !== u.device_id))) {
+      fail(401, 'Tu cuenta se abrió en otro equipo. Vuelve a iniciar sesión.');
+    }
     if (!isPro(u)) fail(402, 'Tu VIP ha terminado. Renuévalo en la web de TikZone.');
+    if (!u.device_id && reqDid) u = await bindDevice(env, u, body.deviceId);
     return { licencia: await appLicense(env, u), cuenta: status(u) };
   },
 
@@ -564,10 +621,34 @@ const routes = {
     const e = await one(env, 'SELECT * FROM enlaces WHERE sid = ? AND expira > ?', sid, now());
     if (!e) return { esperando: true };
     await run(env, 'DELETE FROM enlaces WHERE sid = ? OR expira < ?', sid, now());
-    const u = await byId(env, e.uid);
+    let u = await byId(env, e.uid);
     if (!u) fail(401, 'No se encontró la cuenta.');
     if (!isPro(u)) fail(402, `Tu cuenta (${u.email}) no tiene VIP activo. Actívalo en la web de TikZone y vuelve a entrar.`);
+    u = await bindDevice(env, u, body.deviceId);
     return { licencia: await appLicense(env, u), cuenta: status(u) };
+  },
+
+  // Vinculación permanente de la cuenta de TikTok en el servidor (una por suscripción)
+  'POST /api/tiktok': async (env, { body, ip }) => {
+    if (await limited(env, `tt:${ip}`, 20, 60e3)) fail(429, 'Demasiados intentos.');
+    const d = await verify(env, body.licencia, 'app');
+    let u = d && (await byId(env, d.uid));
+    if (!u) fail(401, 'Sesión no válida.');
+    if (!isPro(u)) fail(402, 'Tu VIP ha terminado.');
+    const reqDid = DEVICE_RE.test(String(body.deviceId || '')) ? await sha(String(body.deviceId)) : '';
+    if (u.device_id && ((d.did && d.did !== u.device_id) || (reqDid && reqDid !== u.device_id))) {
+      fail(401, 'Tu cuenta se abrió en otro equipo. Vuelve a iniciar sesión.');
+    }
+    const user = cleanTikTok(body.username);
+    if (!TIKTOK_RE.test(user)) fail(400, 'Usuario de TikTok no válido (solo letras, números, punto y guion bajo).');
+    if (u.tiktok && u.tiktok !== user) fail(409, `Tu suscripción ya está vinculada a @${u.tiktok}. Para cambiarla abre soporte.`);
+    if (!u.tiktok) {
+      const taken = await one(env, 'SELECT id FROM usuarios WHERE tiktok = ? AND id != ?', user, u.id);
+      if (taken) fail(409, `@${user} ya está vinculada a otra suscripción. Contacta con soporte.`);
+      await run(env, 'UPDATE usuarios SET tiktok = ?, tiktok_at = ? WHERE id = ?', user, now(), u.id);
+      u = await byId(env, u.id);
+    }
+    return { licencia: await appLicense(env, u), link: { tiktokUsername: u.tiktok, linkedAt: Number(u.tiktok_at) || now() } };
   },
 
   'GET /api/yo': async (env, { request }) => {
@@ -603,26 +684,47 @@ const routes = {
       u = await byEmail(env, email);
     }
     const hasta = Math.max(Number(u.vip_hasta) || 0, now()) + dias * DAY;
-    // si paga con PayPal se queda como «paypal» (así una suspensión del pago no borra lo regalado antes de tiempo)
+    const regaloHasta = Math.max(Number(u.regalo_hasta) || 0, hasta);
+    // si paga con PayPal se queda como «paypal», pero regalo_hasta protege los días regalados si PayPal se suspende
     const src = isPro(u) && u.vip_src === 'paypal' ? 'paypal' : 'regalo';
-    await run(env, 'UPDATE usuarios SET vip_hasta = ?, vip_src = ? WHERE id = ?', hasta, src, u.id);
+    await run(env, 'UPDATE usuarios SET vip_hasta = ?, regalo_hasta = ?, vip_src = ? WHERE id = ?', hasta, regaloHasta, src, u.id);
     await run(env, 'INSERT INTO regalos (email, dias, hasta, admin, nota, t) VALUES (?, ?, ?, ?, ?, ?)', email, dias, hasta, a.email, nota, now());
     return { nuevo, usuario: adminRow(await byId(env, u.id)) };
   },
 
-  // Quita el VIP ya (la app lo pierde al renovar la licencia, como mucho en 3 días). No cancela PayPal.
+  // Quita el VIP ya (la app lo pierde al renovar la licencia, como mucho en 3 días). Bloquea la sub actual para que no se reactive sola.
   'POST /api/admin/quitar': async (env, { request, body }) => {
     const a = await admin(env, request);
     const u = await byEmail(env, cleanEmail(body.email));
     if (!u) fail(404, 'No hay ninguna cuenta con ese correo.');
-    await run(env, 'UPDATE usuarios SET vip_hasta = ? WHERE id = ?', now(), u.id);
+    const wasPaypal = !!u.sub_id && ['ACTIVE', 'SUSPENDED', 'APPROVED'].includes(String(u.sub_estado || ''));
+    // sin VIP no se puede seguir cobrando: se cancela también en PayPal
+    const cancelada = wasPaypal ? await cancelSub(env, u.sub_id, 'VIP retirado por soporte de TikZone') : false;
+    await run(env, `UPDATE usuarios SET vip_hasta = ?, regalo_hasta = 0, vip_src = NULL, sub_bloqueada = COALESCE(sub_id, sub_bloqueada)${cancelada ? ", sub_estado = 'CANCELLED'" : ''} WHERE id = ?`, now(), u.id);
     await run(env, 'INSERT INTO regalos (email, dias, hasta, admin, nota, t) VALUES (?, 0, ?, ?, ?, ?)', u.email, now(), a.email, String(body.nota || '').trim().slice(0, 80) || 'VIP quitado', now());
     const v = await byId(env, u.id);
-    return { usuario: adminRow(v), avisoPaypal: v.vip_src === 'paypal' && v.sub_estado === 'ACTIVE' };
+    // avisoPaypal: la suscripción seguía activa y no se pudo cancelar desde aquí (hay que hacerlo a mano en PayPal)
+    return { usuario: adminRow(v), paypalCancelada: cancelada, avisoPaypal: wasPaypal && !cancelada };
+  },
+
+  // Permite a soporte desvincular o cambiar el @tiktok de una cuenta
+  'POST /api/admin/tiktok': async (env, { request, body }) => {
+    await admin(env, request);
+    const u = await byEmail(env, cleanEmail(body.email));
+    if (!u) fail(404, 'No hay ninguna cuenta con ese correo.');
+    const tt = cleanTikTok(body.tiktok);
+    if (tt && !TIKTOK_RE.test(tt)) fail(400, 'Usuario de TikTok no válido.');
+    if (tt) {
+      const taken = await one(env, 'SELECT id FROM usuarios WHERE tiktok = ? AND id != ?', tt, u.id);
+      if (taken) fail(409, `@${tt} ya está vinculada a otra cuenta.`);
+    }
+    await run(env, 'UPDATE usuarios SET tiktok = ?, tiktok_at = ? WHERE id = ?', tt || null, tt ? now() : null, u.id);
+    return { usuario: adminRow(await byId(env, u.id)) };
   },
 
   'POST /api/paypal/activar': async (env, { request, body }) => {
     const u = await auth(env, request);
+    if (await limited(env, `pp_act:${u.id}`, 10, 60e3)) fail(429, 'Demasiados intentos. Espera un minuto.');
     const v = await syncSubscription(env, body.subscriptionID, u.id);
     return { cuenta: status(v || u) };
   },
@@ -630,9 +732,39 @@ const routes = {
   'POST /api/paypal/webhook': async (env, { request, raw }) => {
     if (!(await verifyWebhook(env, request, raw))) fail(400, 'Firma no válida.');
     const ev = JSON.parse(raw);
+    const type = String(ev.event_type || '');
     const r = ev.resource || {};
-    const subId = String(ev.event_type || '').startsWith('BILLING.SUBSCRIPTION') ? r.id : r.billing_agreement_id;
-    if (subId) await syncSubscription(env, subId).catch(() => null);
+    const refund = type === 'PAYMENT.SALE.REFUNDED' || type === 'PAYMENT.SALE.REVERSED';
+    let subId = type.startsWith('BILLING.SUBSCRIPTION') ? r.id : r.billing_agreement_id;
+    // el reembolso a veces no trae billing_agreement_id: se busca en el cobro original
+    if (!subId && refund && /^[A-Z0-9]{6,40}$/.test(String(r.sale_id || ''))) {
+      const s = await paypal(env, `/v1/payments/sale/${r.sale_id}`).catch(() => null);
+      subId = s?.data?.billing_agreement_id;
+    }
+    if (!subId) return { ok: true };
+    try {
+      if (refund) {
+        const owner = (await one(env, 'SELECT uid FROM subs WHERE id = ?', String(subId)))?.uid;
+        const u = owner && (await byId(env, owner));
+        if (u && u.vip_src === 'paypal') {
+          const reg = Number(u.regalo_hasta) || 0;
+          const keepReg = reg > now();
+          // sin VIP no se puede seguir cobrando: se cancela también en PayPal
+          const cancelada = await cancelSub(env, subId, 'Pago reembolsado');
+          await run(
+            env,
+            'UPDATE usuarios SET vip_hasta = ?, vip_src = ?, sub_bloqueada = ?, sub_estado = ? WHERE id = ?',
+            keepReg ? reg : now(), keepReg ? 'regalo' : null, String(subId), cancelada ? 'CANCELLED' : 'REFUNDED', u.id,
+          );
+        }
+      } else {
+        await syncSubscription(env, subId);
+      }
+    } catch (e) {
+      // errores permanentes (suscripción ajena, bloqueada o inexistente): 200 para que PayPal no reintente días
+      if (e instanceof HttpError && e.code >= 400 && e.code < 500) return { ok: true, ignorado: e.message };
+      throw e;
+    }
     return { ok: true };
   },
 };

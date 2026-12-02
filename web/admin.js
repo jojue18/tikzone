@@ -62,7 +62,7 @@
     $('#lista').innerHTML = d.usuarios.length ? d.usuarios.map(fila).join('')
       : `<div class="vacio">${q ? 'Ningún correo coincide.' : 'Todavía no hay nadie con VIP.'}</div>`;
     $('#historial').innerHTML = d.historial.length ? d.historial.map((h) => `<div class="fila">
-        <div><div class="em">${esc(h.email)}</div><div class="sub">${h.dias ? `+${durTxt(h.dias)}` : 'VIP quitado'}${h.nota && h.dias ? ` · ${esc(h.nota)}` : ''} · por ${esc(h.admin)}</div></div>
+        <div><div class="em">${esc(h.email)}</div><div class="sub">${h.dias ? `+${durTxt(h.dias)}` : 'VIP quitado'}${h.nota ? ` · ${esc(h.nota)}` : ''} · por ${esc(h.admin)}</div></div>
         <span class="st">${fmt(h.t)}</span><span></span>
       </div>`).join('') : '<div class="vacio">Aún no has regalado ni quitado VIP.</div>';
   }
@@ -121,8 +121,8 @@
         if (!confirm(`¿Quitar el VIP a ${email} ahora? En la app lo perderá en un máximo de 3 días.`)) return;
         const r = await api('/api/admin/quitar', { email });
         await cargar();
-        toast('VIP quitado');
-        if (r.avisoPaypal) alert('Ojo: esa persona tiene una suscripción de PayPal activa y seguirá pagando. Cancélala desde tu PayPal (Actividad, la suscripción, Cancelar) si ya no debe cobrarse.');
+        toast(r.paypalCancelada ? 'VIP quitado y suscripción de PayPal cancelada' : 'VIP quitado');
+        if (r.avisoPaypal) alert('Ojo: no se pudo cancelar su suscripción de PayPal y seguirá pagando. Cancélala desde tu PayPal (Actividad, la suscripción, Cancelar).');
       }
     } catch (err) { toast(err.message); } finally { btn.disabled = false; }
   });
@@ -143,7 +143,7 @@
       $('#mi-cuenta').hidden = false;
       $('#panel').hidden = false;
     } catch (err) {
-      if (err.code === 0) { $('#cargando').hidden = true; toast(err.message); } else noExiste();
+      if (err.code === 0) { $('#cargando').textContent = err.message; toast(err.message); } else noExiste();
     }
   })();
 })();

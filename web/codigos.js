@@ -121,7 +121,14 @@
 
   const copy = async (text, ok) => {
     try { await navigator.clipboard.writeText(text); toast(ok); } catch {
-      const t = $('#res-codigo'); t.select(); document.execCommand('copy'); toast(ok);
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.cssText = 'position:fixed;opacity:0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+      toast(ok);
     }
   };
   $('#copiar-codigo').addEventListener('click', () => ultimo && copy(ultimo.code, 'Código copiado'));

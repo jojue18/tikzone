@@ -65,6 +65,7 @@ function go(where) {
     show('verificar');
     setTimeout(() => $('#form-ver').codigo.focus(), 50);
   } else if (where === 'recuperar') {
+    if (cfg.registro === false) return go('entrar');
     $('#rec-paso2').hidden = true;
     $('#btn-rec').textContent = 'Enviar código';
     $('#rec-sub').textContent = 'Escribe tu correo y te enviamos un código.';
@@ -86,6 +87,7 @@ function signedIn(j, msg) {
   store.set(j.token);
   render(j.cuenta);
   if (msg) toast(msg);
+  api('/api/yo').then((yo) => { $('#ir-admin').hidden = !yo.admin; }).catch(() => {});
 }
 
 // ---------- crear / entrar ----------
@@ -169,15 +171,17 @@ $('#form-rec').addEventListener('submit', (e) => {
         $('#rec-sub').textContent = 'Si ese correo tiene cuenta, te llegó un código. Escríbelo con tu contraseña nueva.';
         f.codigo.focus();
       } else {
+        const cleanCode = f.codigo.value.replace(/\D/g, '');
+        if (cleanCode.length !== 6) { msg.textContent = 'Escribe el código de 6 dígitos.'; return; }
         if (f.password.value.length < 8) { msg.textContent = 'La contraseña debe tener al menos 8 caracteres.'; return; }
-        signedIn(await api('/api/restablecer', { email, codigo: f.codigo.value.replace(/\D/g, ''), password: f.password.value }), 'Contraseña cambiada');
+        signedIn(await api('/api/restablecer', { email, codigo: cleanCode, password: f.password.value }), 'Contraseña cambiada');
         f.reset();
       }
     } catch (err) { msg.textContent = err.message; }
   });
 });
 
-$('#salir').addEventListener('click', () => { store.set(''); account = null; go('entrar'); });
+$('#salir').addEventListener('click', () => { store.set(''); account = null; $('#ir-admin').hidden = true; go('entrar'); });
 
 // ---------- panel ----------
 function render(cuenta) {
@@ -227,7 +231,9 @@ function loadPayPal() {
       onApprove: (data) => confirmPayment(data.subscriptionID),
       onError: () => { $('#msg-pago').textContent = 'PayPal no pudo completar el pago. Inténtalo de nuevo.'; },
       onCancel: () => toast('Pago cancelado'),
-    }).render('#paypal-buttons');
+    }).render('#paypal-buttons').catch(() => {
+      $('#msg-pago').textContent = 'No se pudieron mostrar los botones de PayPal. Recarga la página o desactiva el bloqueador.';
+    });
   };
   s.onerror = () => { ppState = 'idle'; box.innerHTML = '<div class="pp-off">No se pudo cargar PayPal. Revisa tu conexión o desactiva el bloqueador de anuncios.</div>'; };
   document.head.appendChild(s);
