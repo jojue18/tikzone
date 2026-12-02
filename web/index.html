@@ -14,7 +14,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Lilita+One&display=swap" />
 <link rel="stylesheet" href="estilos.css?v=7" />
-<link rel="stylesheet" href="portada.css?v=4" />
+<link rel="stylesheet" href="portada.css?v=5" />
 </head>
 <body class="portada">
 <canvas id="fondo" aria-hidden="true"></canvas>
@@ -38,8 +38,9 @@
 </header>
 
 <main>
-<!-- Portada: un directo de verdad que puedes jugar -->
+<!-- Portada: el juego de fondo y el mensaje -->
 <section class="hero2">
+  <div class="hero2-bg" aria-hidden="true"><img src="assets/covers/navidad.jpg" alt="" /></div>
   <div class="wrap hero2-in">
     <div class="hero2-copy">
       <p class="onair"><span class="live-dot"></span> Para streamers de TikTok LIVE</p>
@@ -48,28 +49,6 @@
       <div class="cta-row">
         <a class="btn primary lg" href="cuenta.html">Empezar con Discord</a>
         <a class="btn ghost lg" href="#" data-descarga><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M3 5.5 10.5 4.4v7.2H3zM11.5 4.3 21 3v8.6h-9.5zM3 12.6h7.5v7.1L3 18.6zM11.5 12.6H21V21l-9.5-1.3z"/></svg> Descargar para Windows</a>
-      </div>
-      <div class="hint-try"><span class="hint-dot" aria-hidden="true"></span><div><b>Demo en vivo</b><span>Envía un regalo y mira si te ayuda o te sabotea.</span></div></div>
-    </div>
-
-    <div class="demo" id="demo">
-      <div class="phone2" id="phone">
-        <div class="ph-head">
-          <span class="host-av">T</span><div class="host-t"><b>@tu_canal</b><small><span data-viewers>1.284</span> viendo</small></div><span class="live-tag">LIVE</span>
-        </div>
-        <div class="ph-screen">
-          <video src="assets/video/navidad.mp4" poster="assets/covers/navidad.jpg" muted loop playsinline preload="metadata" aria-hidden="true"></video>
-        </div>
-      </div>
-      <div class="tray" role="group" aria-label="Enviar un regalo al directo de prueba">
-        <div class="tug" aria-hidden="true">
-          <div class="tug-lbl"><span class="tug-l">Ayuda</span><span class="tug-r">Sabotaje</span></div>
-          <div class="tug-bar"><span class="tug-fill" data-tug></span><span class="tug-mark" data-tugmark></span></div>
-        </div>
-        <p class="tray-t">Envía un regalo</p>
-        <div class="tray-row" data-tray></div>
-        <p class="tray-legend"><span class="dot ok"></span> te ayuda <span class="dot bad"></span> te sabotea</p>
-        <div class="feed" data-alerts aria-live="polite"></div>
       </div>
     </div>
   </div>
@@ -218,6 +197,5 @@
 </footer>
 
 <script src="app.js?v=6"></script>
-<script src="portada.js?v=4"></script>
 </body>
 </html>

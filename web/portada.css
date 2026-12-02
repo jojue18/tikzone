@@ -1,82 +1,22 @@
-/* Portada de TikZone (index.html). Lo memorable es el directo jugable de la portada; el resto, sobrio.
+/* Portada de TikZone (index.html). Arriba, el juego de fondo con el mensaje; el resto, sobrio.
    Títulos en Lilita One (la letra del HUD de los juegos). Verde = héroe, rosa = villano, oro = monedas. */
 .portada { --hero: #34d399; --villain: #fb7185; --coin: #f5c542; }
 .display { font-family: 'Lilita One', Inter, system-ui, sans-serif; font-weight: 400; letter-spacing: 0; }
 .narrow { margin: 0 auto; }
 
 /* ---------- portada ---------- */
-.hero2 { position: relative; padding: 56px 0 72px; overflow: hidden; }
-.hero2::before { content: ''; position: absolute; inset: -20% -10% auto 40%; height: 120%; background: radial-gradient(closest-side, rgb(var(--accent-rgb) / .22), transparent 70%); pointer-events: none; }
-.hero2-in { position: relative; display: grid; grid-template-columns: 1fr auto; gap: 40px; align-items: center; }
+/* el juego de fondo, oscurecido hacia la izquierda para que el texto se lea */
+.hero2 { position: relative; display: flex; align-items: center; min-height: min(680px, calc(100svh - 64px)); padding: 64px 0 80px; overflow: hidden; isolation: isolate; }
+.hero2-bg { position: absolute; inset: 0; z-index: -1; }
+.hero2-bg img { width: 100%; height: 100%; object-fit: cover; object-position: 70% 50%; opacity: .9; animation: hero-zoom 18s ease-out both; }
+.hero2-bg::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, #0b0d12 0%, rgba(11,13,18,.92) 30%, rgba(11,13,18,.55) 60%, rgba(11,13,18,.25) 100%), linear-gradient(180deg, rgba(11,13,18,0) 60%, #0b0d12 100%); }
+@keyframes hero-zoom { from { transform: scale(1.08); } to { transform: scale(1); } }
+.hero2-in { position: relative; display: grid; grid-template-columns: 1fr; }
 /* los hijos de un grid no encogen por debajo de su contenido sin esto: en móvil desbordaban */
-.hero2-in > *, .demo > *, .start > *, .faq-grid > *, .sides > *, .game2 > * { min-width: 0; }
-.onair { display: inline-flex; align-items: center; gap: 8px; margin: 0; color: var(--muted); font-size: 14px; }
-.hero2 h1 { font-size: clamp(40px, 6.2vw, 84px); line-height: .98; margin: 18px 0 20px; color: #fff; max-width: 11ch; overflow-wrap: break-word; }
-.hero2 .lead { font-size: 18px; max-width: 46ch; }
-/* indicador (no enlace): señala la demo */
-.hint-try { display: inline-flex; align-items: center; gap: 12px; margin: 28px 0 0; padding: 10px 16px 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: rgba(255,255,255,.03); font-size: 13px; line-height: 1.35; color: var(--muted); max-width: 100%; }
-.hint-try b { display: block; color: #fff; font-weight: 600; font-size: 13px; }
-.hint-dot { position: relative; flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--hero); }
-.hint-dot::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: var(--hero); animation: ping 1.8s ease-out infinite; }
-@keyframes ping { 0% { opacity: .7; transform: scale(1); } 100% { opacity: 0; transform: scale(2.6); } }
-
-/* ---------- el directo jugable ---------- */
-.demo { display: grid; grid-template-columns: auto 196px; align-items: center; gap: 22px; }
-.phone2 { position: relative; display: flex; flex-direction: column; height: min(660px, calc(100svh - 140px)); min-height: 480px; aspect-ratio: 9 / 17; border-radius: 30px; overflow: hidden; background: #0a0c11; box-shadow: 0 0 0 8px #10131a, 0 0 0 9px var(--line2), 0 40px 90px -30px rgb(var(--accent-rgb) / .55); isolation: isolate; }
-/* cabecera del directo fuera del vídeo: así no pisa el HUD grabado del juego */
-.ph-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 12px; font-size: 12px; line-height: 1.15; background: #0d0f15; border-bottom: 1px solid var(--line); }
-.host-t { min-width: 0; }
-.ph-screen { position: relative; flex: 1; min-height: 0; overflow: hidden; isolation: isolate; }
-.ph-screen video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: -2; }
-
-.host-av { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: #fff; font-weight: 700; }
-.host-t b { display: block; color: #fff; font-weight: 600; }
-.host-t small { color: #c9cdd8; font-size: 11px; font-variant-numeric: tabular-nums; }
-.live-tag { margin-left: auto; padding: 2px 6px; border-radius: 4px; background: #fe2c55; color: #fff; font-size: 10px; font-weight: 700; }
-.tug { margin-bottom: 22px; }
-.tug-lbl { display: flex; justify-content: space-between; margin-bottom: 6px; font-size: 12px; font-weight: 700; }
-.tug-l { color: var(--hero); } .tug-r { color: var(--villain); }
-.tug-bar { position: relative; height: 10px; border-radius: 9px; background: var(--villain); overflow: hidden; box-shadow: 0 0 0 1px rgba(0,0,0,.35); }
-.tug-fill { position: absolute; inset: 0 auto 0 0; width: 100%; background: var(--hero); transform-origin: left; transform: scaleX(.5); transition: transform .5s cubic-bezier(.2,.9,.3,1.3); }
-.tug-mark { position: absolute; top: -3px; bottom: -3px; left: 0; width: 3px; border-radius: 2px; background: #fff; transform: translateX(calc(var(--p, .5) * (100cqw - 3px))); transition: transform .5s cubic-bezier(.2,.9,.3,1.3); }
-.tug-bar { container-type: inline-size; }
-
-.alert2 { display: flex; align-items: center; gap: 8px; padding: 5px 10px 5px 5px; border-radius: 999px; background: rgba(10,10,16,.78); backdrop-filter: blur(6px); font-size: 12px; line-height: 1.2; border-left: 3px solid var(--c); animation: alert-in .35s cubic-bezier(.2,.9,.3,1.3) both; }
-.alert2.out { animation: alert-out .3s ease-out both; }
-.alert2 .av { flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--h); }
-.alert2 img { flex: none; width: 28px; height: 28px; object-fit: contain; }
-.alert2 b { color: #fff; font-weight: 600; }
-.alert2 span { display: block; color: var(--c); font-size: 11px; font-weight: 600; }
-.alert2 .t { min-width: 0; overflow: hidden; }
-.alert2 .t > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #d6d9e2; }
-@keyframes alert-in { from { opacity: 0; transform: translateX(-24px) scale(.9); } to { opacity: 1; transform: none; } }
-@keyframes alert-out { to { opacity: 0; transform: translateX(-16px); } }
-
-
-
-
-
-
-/* bandeja de regalos */
-.tray { width: 100%; }
-.tray-t { margin: 0 0 10px; font: 400 18px/1 'Lilita One', Inter, sans-serif; color: #fff; }
-.tray-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.gbtn { position: relative; display: grid; justify-items: center; gap: 2px; padding: 8px 2px 6px; border-radius: 12px; border: 1px solid var(--line); background: rgba(255,255,255,.03); color: var(--text); cursor: pointer; font: 600 11px/1.2 Inter, sans-serif; transition: transform .15s, border-color .15s, background .15s; }
-.gbtn:hover { transform: translateY(-3px); border-color: var(--c); background: rgba(255,255,255,.06); }
-.gbtn:active { transform: scale(.94); }
-.gbtn:focus-visible { outline: 2px solid var(--c); outline-offset: 2px; }
-.gbtn img { width: 40px; height: 40px; object-fit: contain; transition: transform .2s cubic-bezier(.2,.9,.3,1.3); }
-.gbtn:hover img { transform: scale(1.12) rotate(-6deg); }
-.gbtn .c { display: inline-flex; align-items: center; gap: 3px; color: var(--coin); font-variant-numeric: tabular-nums; font-size: 10px; }
-.gbtn::after { content: ''; position: absolute; top: 6px; right: 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--c); }
-.tray-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 10px 0 0; font-size: 12px; color: var(--muted); }
-.dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; }
-.dot.bad { margin-left: 8px; }
-.dot.ok { background: var(--hero); } .dot.bad { background: var(--villain); }
-/* alertas de la demo: debajo de la bandeja, fuera del vídeo (altura fija para que no salte) */
-.feed { display: grid; align-content: start; gap: 6px; margin-top: 14px; min-height: 126px; }
-.feed .alert2 { border-radius: 10px; background: rgb(21 24 33 / .9); border: 1px solid var(--line); border-left: 3px solid var(--c); }
-.feed .alert2.mine { border-color: var(--c); }
+.hero2-in > *, .start > *, .faq-grid > *, .sides > *, .game2 > * { min-width: 0; }
+.onair { display: inline-flex; align-items: center; gap: 8px; margin: 0; color: #c9cdd8; font-size: 14px; }
+.hero2 h1 { font-size: clamp(40px, 6.2vw, 84px); line-height: .98; margin: 18px 0 20px; color: #fff; max-width: 11ch; overflow-wrap: break-word; text-shadow: 0 4px 30px rgba(0,0,0,.5); }
+.hero2 .lead { font-size: 18px; max-width: 46ch; color: #c9cdd8; }
 
 /* ---------- secciones ---------- */
 .band { padding: 80px 0; border-top: 1px solid var(--line); }
@@ -161,12 +101,9 @@
 .faq2 p { color: var(--muted); margin: 10px 0 0; }
 .foot-links { flex-wrap: wrap; }
 
-@media (max-width: 1100px) {
-  .hero2-in { grid-template-columns: 1fr; gap: 40px; }
-  .demo { justify-content: center; }
-}
 @media (max-width: 960px) {
-  .hero2 { padding-top: 32px; }
+  .hero2 { min-height: 0; padding: 48px 0 64px; }
+  .hero2-bg::after { background: linear-gradient(180deg, rgba(11,13,18,.55) 0%, rgba(11,13,18,.85) 55%, #0b0d12 100%); }
   .hero2 h1 { max-width: 14ch; }
   .start, .faq-grid { grid-template-columns: 1fr; gap: 36px; }
   .incl { grid-template-columns: 1fr 1fr; }
@@ -175,14 +112,8 @@
   .game2-img img { min-height: 0; aspect-ratio: 16 / 9; }
 }
 @media (max-width: 620px) {
-  .demo { grid-template-columns: 1fr; justify-items: center; }
-  .phone2 { height: auto; width: min(340px, 100% - 20px); min-height: 0; }
-  .demo, .tray { width: 100%; }
-  .tray { max-width: 420px; }
   .price2 { padding: 24px; }
   .amount2 b { font-size: 76px; }
-  .hint-try { display: flex; }
-  .tray-row { grid-template-columns: repeat(4, 1fr); }
   .sides, .incl { grid-template-columns: 1fr; }
   .band { padding: 56px 0; }
   .fx li { grid-template-columns: 40px 1fr auto; }
@@ -192,7 +123,6 @@
   .cta-row .btn { flex: 1 1 100%; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .alert2 { animation-duration: .01ms !important; }
-  .gbtn:hover, .fx li:hover, .incl li:hover { transform: none; }
-  .hint-dot::after { animation: none; }
+  .hero2-bg img { animation: none; }
+  .fx li:hover, .incl li:hover { transform: none; }
 }
