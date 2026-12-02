@@ -58,10 +58,16 @@ const now = () => Date.now();
 let keyCache = null;
 async function keys(env) {
   if (keyCache) return keyCache;
-  const pem = String(env.LICENSE_PRIVATE_KEY || '');
-  if (!pem.includes('PRIVATE KEY')) fail(503, 'Falta la llave de licencias en el servidor (LICENSE_PRIVATE_KEY).');
-  const der = Uint8Array.from(atob(pem.replace(/-----[^-]+-----/g, '').replace(/\s+/g, '')), (c) => c.charCodeAt(0));
-  const priv = await crypto.subtle.importKey('pkcs8', der, { name: 'Ed25519' }, false, ['sign']);
+  // vale el .pem completo o solo la línea del medio (por si al pegar se quedaron fuera las cabeceras)
+  const body = String(env.LICENSE_PRIVATE_KEY || '').replace(/-----[^-]+-----/g, '').replace(/[^A-Za-z0-9+/=]/g, '');
+  if (!body) fail(503, 'Falta la llave de licencias en el servidor (LICENSE_PRIVATE_KEY).');
+  let priv;
+  try {
+    const der = Uint8Array.from(atob(body), (c) => c.charCodeAt(0));
+    priv = await crypto.subtle.importKey('pkcs8', der, { name: 'Ed25519' }, false, ['sign']);
+  } catch {
+    fail(503, 'La llave de licencias del servidor está incompleta o mal copiada (LICENSE_PRIVATE_KEY).');
+  }
   const x = env.LICENSE_PUBLIC_X || PUBLIC_X; // LICENSE_PUBLIC_X solo para pruebas con una llave de usar y tirar
   const pub = await crypto.subtle.importKey('jwk', { kty: 'OKP', crv: 'Ed25519', x }, { name: 'Ed25519' }, false, ['verify']);
   // la llave privada tiene que ser la pareja de la pública de la app: si no, la app rechazaría todo
@@ -377,7 +383,7 @@ async function auth(env, request) {
 }
 
 const routes = {
-  'GET /api/salud': (env) => ({ ok: true, paypal: !!(env.PAYPAL_CLIENT_ID && env.PAYPAL_SECRET && env.PAYPAL_PLAN_ID), google: googleOn(env), correo: !!env.RESEND_API_KEY, env: env.PAYPAL_ENV === 'live' ? 'live' : 'sandbox' }),
+  'GET /api/salud': async (env) => ({ ok: true, llave: await keys(env).then(() => 'ok', (e) => (/Falta/.test(e.message) ? 'falta' : /no es la de/.test(e.message) ? 'otra' : 'mal copiada')), paypal: !!(env.PAYPAL_CLIENT_ID && env.PAYPAL_SECRET && env.PAYPAL_PLAN_ID), google: googleOn(env), correo: !!env.RESEND_API_KEY, env: env.PAYPAL_ENV === 'live' ? 'live' : 'sandbox' }),
   // Solo datos públicos: el Client ID de PayPal es público por diseño; los secretos nunca salen
   'GET /api/config': (env) => ({ paypalClientId: env.PAYPAL_CLIENT_ID || '', paypalPlanId: env.PAYPAL_PLAN_ID || '', paypalEnv: env.PAYPAL_ENV === 'live' ? 'live' : 'sandbox', price: PRICE, google: googleOn(env) }),
 
