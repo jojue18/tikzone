@@ -43,10 +43,12 @@ function go(where) {
     $$('[data-go]', $('.tabs')).forEach((b) => b.classList.toggle('on', b.dataset.go === where));
     // sin correo configurado no se pueden mandar códigos: las cuentas nuevas se crean con Discord/Google
     const social = !!(cfg.discord || cfg.google);
-    const noForm = reg && cfg.registro === false && social;
+    // sin correo: una sola pantalla (entrar y crear son lo mismo con Discord/Google), sin formulario de correo
+    const noForm = cfg.registro === false && social;
     const via = [cfg.discord && 'Discord', cfg.google && 'Google', !noForm && 'tu correo'].filter(Boolean);
-    $('#auth-h').textContent = reg ? 'Crea tu cuenta' : 'Entra en tu cuenta';
-    $('#auth-sub').textContent = reg ? `Con ${via.join(' o ')}. Después activas el VIP.` : 'Con la cuenta que creaste en TikZone.';
+    $('.tabs').hidden = noForm;
+    $('#auth-h').textContent = noForm ? 'Entra en TikZone' : reg ? 'Crea tu cuenta' : 'Entra en tu cuenta';
+    $('#auth-sub').textContent = noForm ? `Con tu cuenta de ${via.join(' o ')}. Si es la primera vez, tu cuenta de TikZone se crea sola.` : reg ? `Con ${via.join(' o ')}. Después activas el VIP.` : 'Con la cuenta que creaste en TikZone.';
     $('#btn-auth').textContent = reg ? 'Crear cuenta' : 'Entrar';
     const pw = $('#form-auth').password;
     pw.autocomplete = reg ? 'new-password' : 'current-password';
@@ -55,7 +57,7 @@ function go(where) {
     $('#discord').hidden = !cfg.discord;
     $('#google').hidden = !cfg.google;
     $('#form-auth').hidden = noForm;
-    $('#solo-social').hidden = !noForm;
+    $('#solo-social').hidden = true;
     $('#or').hidden = !social || noForm;
     show('auth');
   } else if (where === 'verificar') {
