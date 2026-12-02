@@ -35,3 +35,16 @@
 .solo-social { margin: 18px 0 0; }
 .fine a { color: var(--muted); text-decoration: underline; text-underline-offset: 2px; }
 .fine a:hover { color: #fff; }
+
+/* acabado como la portada: títulos en Lilita One, tarjeta con borde violeta suave y brillo */
+.acc-main { position: relative; }
+.acc-main::before { content: ''; position: absolute; inset: -40px -20% auto; height: 360px; background: radial-gradient(closest-side, rgb(var(--accent-rgb) / .18), transparent 70%); pointer-events: none; z-index: -1; }
+.acc-card { border-radius: 16px; border-color: rgb(var(--accent-rgb) / .28); background: linear-gradient(180deg, rgb(var(--accent-rgb) / .08), rgb(21 24 33 / .92) 40%); box-shadow: 0 30px 80px -40px rgb(var(--accent-rgb) / .6), inset 0 1px 0 rgba(255,255,255,.05); }
+.acc-h { font-family: 'Lilita One', Inter, system-ui, sans-serif; font-weight: 400; font-size: 32px; line-height: 1.05; color: #fff; letter-spacing: 0; }
+.acc-card > .muted.small { color: #b4b9c6; font-size: 14px; }
+.acc-card .tabs button { color: #c9cdd8; }
+.acc-card .tabs button:hover:not(.on) { color: #fff; background: rgba(255,255,255,.04); }
+.acc-card .tabs button.on { background: rgb(var(--accent-rgb) / .22); box-shadow: 0 0 0 1px rgb(var(--accent-rgb) / .45); }
+.acc-card .btn.discord { height: 52px; font-size: 15px; box-shadow: 0 10px 30px -12px rgba(88,101,242,.8); transition: transform .15s, background .15s; }
+.acc-card .btn.discord:hover { transform: translateY(-1px); }
+@media (prefers-reduced-motion: reduce) { .acc-card .btn.discord:hover { transform: none; } }

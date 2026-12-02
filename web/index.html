@@ -13,10 +13,11 @@
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Lilita+One&display=swap" />
-<link rel="stylesheet" href="estilos.css?v=6" />
-<link rel="stylesheet" href="portada.css?v=2" />
+<link rel="stylesheet" href="estilos.css?v=7" />
+<link rel="stylesheet" href="portada.css?v=3" />
 </head>
 <body class="portada">
+<canvas id="fondo" aria-hidden="true"></canvas>
 
 <header class="nav">
   <div class="wrap nav-in">
@@ -48,22 +49,24 @@
         <a class="btn primary lg" href="cuenta.html">Empezar con Discord</a>
         <a class="btn ghost lg" href="#" data-descarga><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M3 5.5 10.5 4.4v7.2H3zM11.5 4.3 21 3v8.6h-9.5zM3 12.6h7.5v7.1L3 18.6zM11.5 12.6H21V21l-9.5-1.3z"/></svg> Descargar para Windows</a>
       </div>
-      <p class="hint-try"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg> Pruébalo: envía un regalo al directo o toca la pantalla para dar likes.</p>
+      <div class="hint-try"><span class="hint-dot" aria-hidden="true"></span><div><b>Demo en vivo</b><span>Envía un regalo o toca el directo para dar likes.</span></div></div>
     </div>
 
     <div class="demo" id="demo">
       <div class="phone2" id="phone">
-        <video src="assets/video/navidad.mp4" poster="assets/covers/navidad.jpg" muted loop playsinline preload="metadata" aria-hidden="true"></video>
-        <div class="ph-shade"></div>
-        <div class="ph-top">
-          <div class="host"><span class="host-av">T</span><div><b>@tu_canal</b><small><span data-viewers>1.284</span> viendo</small></div><span class="live-tag">LIVE</span></div>
+        <div class="ph-head">
+          <span class="host-av">T</span><div class="host-t"><b>@tu_canal</b><small><span data-viewers>1.284</span> viendo</small></div><span class="live-tag">LIVE</span>
         </div>
-        <div class="ph-alerts" data-alerts aria-live="polite"></div>
-        <div class="ph-big" data-big aria-hidden="true"></div>
-        <div class="ph-chat" data-chat aria-hidden="true"></div>
-        <div class="ph-hearts" data-hearts aria-hidden="true"></div>
-        <div class="ph-flash" data-flash aria-hidden="true"></div>
-        <button type="button" class="ph-tap" data-tap aria-label="Dar like al directo"><span class="tap-hint" data-taphint>Toca para dar like</span></button>
+        <div class="ph-screen">
+          <video src="assets/video/navidad.mp4" poster="assets/covers/navidad.jpg" muted loop playsinline preload="metadata" aria-hidden="true"></video>
+          <div class="ph-shade"></div>
+          <div class="ph-big" data-big aria-hidden="true"></div>
+          <div class="ph-alerts" data-alerts aria-live="polite"></div>
+          <div class="ph-chat" data-chat aria-hidden="true"></div>
+          <div class="ph-hearts" data-hearts aria-hidden="true"></div>
+          <div class="ph-flash" data-flash aria-hidden="true"></div>
+          <button type="button" class="ph-tap" data-tap aria-label="Dar like al directo"><span class="tap-hint" data-taphint>Toca para dar like</span></button>
+        </div>
       </div>
       <div class="tray" role="group" aria-label="Enviar un regalo al directo de prueba">
         <div class="tug" aria-hidden="true">
@@ -91,7 +94,8 @@
         <ul class="fx">
           <li><img src="assets/gifts/6064.png" alt="" /><b>GG</b><span>Turbo del quitanieves</span><em>1</em></li>
           <li><img src="assets/gifts/5879.png" alt="" /><b>Dona</b><span>Quita un montón de nieve</span><em>30</em></li>
-          <li><img src="assets/gifts/5585.png" alt="" /><b>Confeti</b><span>Llega Papá Noel a ayudar</span><em>100</em></li>
+          <li><img src="assets/gifts/5585.png" alt="" /><b>Confeti</b><span>Mega Quitanieves</span><em>100</em></li>
+          <li><img src="assets/gifts/5978.png" alt="" /><b>Tren</b><span>Arrasa con la nieve</span><em>899</em></li>
         </ul>
       </div>
       <div class="side bad">
@@ -121,13 +125,20 @@
         <span class="badge-ok">Ya disponible</span>
         <h3 class="display">Navidad en Blanco</h3>
         <p>Limpia el campo con tu quitanieves mientras tu directo te ayuda o te entierra: tormentas, cárcel de hielo, cohetes, meteoritos y Papá Noel.</p>
+        <ul class="feat2">
+          <li>9:16 y 16:9</li>
+          <li>Clima en vivo</li>
+          <li>Héroes y villanos</li>
+          <li>Metas de likes</li>
+          <li>Partidas sin límite</li>
+        </ul>
       </div>
     </article>
     <div class="soon2">
-      <article><div class="soon2-img"><img src="assets/covers/vidrio.jpg" alt="" loading="lazy" /></div><h4>Vidrio en las Nubes</h4><p>Enero de 2027. Llevad un vidrio entre dos por el cielo sin romperlo.</p></article>
-      <article><div class="soon2-img"><img src="assets/covers/globos.svg" alt="" loading="lazy" /></div><h4>Lluvia de Globos</h4><p>Próximamente. Revienta los globos que manda tu chat.</p></article>
-      <article><div class="soon2-img"><img src="assets/covers/patitos.svg" alt="" loading="lazy" /></div><h4>Carrera de Patitos</h4><p>Próximamente. Los regalos empujan a los patitos río abajo.</p></article>
-      <article><div class="soon2-img"><img src="assets/covers/torre.svg" alt="" loading="lazy" /></div><h4>Torre Gigante</h4><p>Próximamente. Cada regalo pone un bloque; los villanos la tumban.</p></article>
+      <article><div class="soon2-img"><img src="assets/covers/vidrio.jpg" alt="" loading="lazy" /><span class="pill2 date">Enero 2027</span></div><h4>Vidrio en las Nubes</h4><p>Llevad un vidrio entre dos por el cielo sin romperlo.</p></article>
+      <article><div class="soon2-img art"><img src="assets/covers/globos.svg" alt="" loading="lazy" /><span class="pill2">Próximamente</span></div><h4>Lluvia de Globos</h4><p>Revienta los globos que manda tu chat.</p></article>
+      <article><div class="soon2-img art"><img src="assets/covers/patitos.svg" alt="" loading="lazy" /><span class="pill2">Próximamente</span></div><h4>Carrera de Patitos</h4><p>Los regalos empujan a los patitos río abajo.</p></article>
+      <article><div class="soon2-img art"><img src="assets/covers/torre.svg" alt="" loading="lazy" /><span class="pill2">Próximamente</span></div><h4>Torre Gigante</h4><p>Cada regalo pone un bloque; los villanos la tumban.</p></article>
     </div>
   </div>
 </section>
@@ -158,9 +169,10 @@
         <li><b>Descarga TikZone</b><span>Entra con el mismo Discord, escribe tu usuario de TikTok y elige un juego.</span></li>
       </ol>
     </div>
-    <div class="price2">
+    <div class="price2 hud">
+      <p class="price-tag">Acceso completo · Sin permanencia</p>
       <p class="plan">TikZone VIP</p>
-      <p class="amount2"><b class="display">8</b><span>USD al mes</span></p>
+      <p class="amount2"><sup class="display">$</sup><b class="display">8</b><span><span class="per">/ mes</span><small>USD, se renueva cada mes</small></span></p>
       <ul class="checks">
         <li>Todos los juegos, también los que vienen</li>
         <li>Overlays, alertas de sonido y voz del chat</li>
@@ -176,8 +188,12 @@
 
 <!-- Preguntas -->
 <section id="preguntas" class="band">
-  <div class="wrap narrow">
-    <div class="head2"><h2 class="display">Preguntas frecuentes</h2></div>
+  <div class="wrap faq-grid">
+    <div class="faq-side">
+      <h2 class="display">Preguntas frecuentes</h2>
+      <p class="sub">¿No ves tu duda? Escríbenos en Discord y te respondemos allí, normalmente el mismo día.</p>
+      <a class="btn ghost" href="#" data-discord><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M20.3 4.4a19.8 19.8 0 0 0-4.9-1.5l-.6 1.3a18.3 18.3 0 0 0-5.5 0l-.6-1.3a19.7 19.7 0 0 0-4.9 1.5C.5 9-.3 13.6.1 18.1a19.9 19.9 0 0 0 6 3c.5-.6.9-1.3 1.2-2a13 13 0 0 1-1.9-.9l.4-.3c3.9 1.8 8.2 1.8 12.1 0l.4.3a12 12 0 0 1-1.9.9c.4.7.8 1.4 1.2 2a19.8 19.8 0 0 0 6-3c.5-5.2-.8-9.7-3.5-13.7zM8 15.3c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4zm8 0c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4z"/></svg> Preguntar en Discord</a>
+    </div>
     <div class="faq2">
       <details open><summary>¿Qué necesito para usarlo?</summary><p>Un PC con Windows 10 u 11 de 64 bits y una tarjeta gráfica de los últimos años. Para emitir, OBS o TikTok LIVE Studio.</p></details>
       <details><summary>¿Cómo entro?</summary><p>Con tu cuenta de Discord, en la web y en la app. La primera vez se crea tu cuenta de TikZone sola. Tu Discord tiene que tener el correo verificado.</p></details>
@@ -203,11 +219,11 @@
       <a href="legal.html#privacidad">Privacidad</a>
       <a href="legal.html#reembolsos">Reembolsos</a>
     </div>
-    <div class="muted small">TikZone no está afiliado a TikTok ni a ByteDance. Los nombres e iconos de regalos son de sus dueños.</div>
+    <div class="foot-legal">TikZone no está afiliado a TikTok ni a ByteDance. Los nombres e iconos de regalos son de sus dueños.</div>
   </div>
 </footer>
 
-<script src="app.js?v=5"></script>
-<script src="portada.js?v=2"></script>
+<script src="app.js?v=6"></script>
+<script src="portada.js?v=3"></script>
 </body>
 </html>

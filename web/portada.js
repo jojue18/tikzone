@@ -13,7 +13,8 @@
     ['6064', 'GG', 1, true, 'Turbo del quitanieves'],
     ['5879', 'Dona', 30, true, 'Quita un montón de nieve'],
     ['6104', 'Gorra', 99, false, 'Cárcel de hielo'],
-    ['5585', 'Confeti', 100, true, 'Llega Papá Noel a ayudar'],
+    ['5585', 'Confeti', 100, true, 'Mega Quitanieves'],
+    ['5978', 'Tren', 899, true, 'Arrasa con la nieve'],
     ['11046', 'Galaxia', 1000, false, 'Tormenta de nieve'],
     ['6369', 'León', 29999, false, 'Meteorito'],
   ];
@@ -140,7 +141,7 @@
   // ---- público de mentira (solo si nadie está tocando y la portada se ve) ----
   let visible = true;
   new IntersectionObserver(([e]) => { visible = e.isIntersecting; }).observe(phone);
-  const weights = [30, 22, 16, 10, 10, 8, 4]; // los regalos baratos llegan más a menudo
+  const weights = [28, 20, 15, 10, 9, 6, 8, 4]; // los regalos baratos llegan más a menudo
   const randomGift = () => { let r = Math.random() * 100; for (let i = 0; i < GIFTS.length; i++) { r -= weights[i]; if (r <= 0) return GIFTS[i]; } return GIFTS[0]; };
   say(user(), 'hola!!');
   if (!reduce) {

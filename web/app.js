@@ -26,7 +26,7 @@ try { if (localStorage.getItem('tz-web-token') && $('#nav-cuenta')) { $('#nav-cu
 
 // ---------- aparición al hacer scroll ----------
 const io = new IntersectionObserver((es) => es.forEach((en) => { if (en.isIntersecting) { en.target.classList.add('in'); io.unobserve(en.target); } }), { threshold: 0.12 });
-$$('.sec .card, .sec .gift, .sec-head, .faq details').forEach((el) => { el.classList.add('reveal'); io.observe(el); });
+$$('.sec .card, .sec .gift, .sec-head, .faq details, .band .head2, .band .side, .game2, .soon2 article, .incl li, .steps2 li, .price2, .faq-side, .faq2 details').forEach((el) => { el.classList.add('reveal'); io.observe(el); });
 
 // ---------- fondo: matriz de puntos con un barrido, como el launcher ----------
 (function backdrop() {

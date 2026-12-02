@@ -256,7 +256,8 @@ async function confirmPayment(id) {
   // vuelta de Discord o Google: #sesion=<token> (#google= en versiones anteriores)
   const m = /^#(?:sesion|google)=([\w.-]+)$/.exec(location.hash);
   if (m) { store.set(m[1]); history.replaceState(null, '', location.pathname); }
-  try { cfg = await api('/api/config'); } catch { cfg = {}; }
+  // sin respuesta (vista previa sin API): Discord es la vía principal, sin formulario de correo
+  try { cfg = await api('/api/config'); } catch { cfg = { discord: true, registro: false }; }
   const hash = location.hash.slice(1);
   if (store.get()) {
     try { const yo = await api('/api/yo'); render(yo.cuenta); $('#ir-admin').hidden = !yo.admin; if (m) toast('Sesión iniciada'); return; } catch { store.set(''); }

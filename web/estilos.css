@@ -159,7 +159,7 @@ input:focus { border-color: rgb(var(--accent-rgb) / .7); box-shadow: 0 0 0 3px r
 .foot-in { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 28px; }
 .foot-links { display: flex; gap: 18px; font-size: 14px; color: var(--muted); }
 .foot-links a:hover { color: #fff; }
-.foot .muted.small { flex-basis: 100%; font-size: 12px; color: var(--dim); }
+.foot .muted.small, .foot-legal { flex-basis: 100%; font-size: 12px; color: var(--muted); }
 
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 20px); opacity: 0; pointer-events: none; padding: 11px 16px; border-radius: 8px; background: var(--panel2); border: 1px solid var(--line2); font-size: 14px; transition: opacity .25s, transform .25s; z-index: 50; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
