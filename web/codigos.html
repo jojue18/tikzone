@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="robots" content="noindex, nofollow" />
+<title>TikZone · Códigos VIP</title>
+<meta name="theme-color" content="#0b0d12" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Cpath d='M24 2 43 13v22L24 46 5 35V13z' fill='%238B5CF6'/%3E%3Cpath d='M15 16h18l-12 16h12' fill='none' stroke='%23fff' stroke-width='4.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" />
+<link rel="stylesheet" href="estilos.css?v=3" />
+<link rel="stylesheet" href="admin.css?v=1" />
+</head>
+<body class="adm">
+<header class="nav">
+  <div class="wrap nav-in">
+    <a href="./" class="brand" aria-label="TikZone">
+      <svg viewBox="0 0 48 48" width="26" height="26" aria-hidden="true"><path d="M24 2 43 13v22L24 46 5 35V13z" fill="currentColor"/><path d="M15 16h18l-12 16h12" fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span>TikZone</span>
+    </a>
+    <span class="mono adm-tag">Administración</span>
+    <div class="nav-cta" style="margin-left:auto"><a class="btn ghost sm" href="admin.html">Volver al panel</a> <button type="button" class="btn ghost sm" id="cerrar" hidden>Cerrar panel</button></div>
+  </div>
+</header>
+
+<main class="wrap adm-main">
+  <!-- 1. Llave -->
+  <section class="card adm-card" id="paso-llave">
+    <span class="idx mono">Acceso</span>
+    <h1 class="adm-h">Panel de VIP</h1>
+    <p class="muted">Para dar VIP, abre tu archivo de llave <b>licencias.pem</b> (está en la carpeta <span class="mono-in">claves-privadas</span> de tu PC). Solo lo lee este navegador: no se sube a internet ni se guarda.</p>
+    <label class="drop" id="drop">
+      <input type="file" id="llave" accept=".pem,.txt,.key" />
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>
+      <span><b>Elegir archivo de llave</b><small class="muted">o arrástralo aquí</small></span>
+    </label>
+    <p class="form-msg" id="msg-llave" role="alert"></p>
+  </section>
+
+  <!-- 2. Panel -->
+  <div id="panel" hidden>
+    <section class="card adm-card">
+      <span class="idx mono">Dar VIP</span>
+      <h2 class="adm-h2">Nuevo VIP</h2>
+      <form id="form-vip" method="dialog" novalidate>
+        <label>Correo del usuario<input type="email" name="email" autocomplete="off" required placeholder="correo@del-usuario.com" /></label>
+        <div class="lbl">Duración</div>
+        <div class="seg" role="radiogroup" id="dur">
+          <button type="button" data-d="7">7 días</button>
+          <button type="button" data-d="30" class="on">1 mes</button>
+          <button type="button" data-d="90">3 meses</button>
+          <button type="button" data-d="365">1 año</button>
+          <button type="button" data-d="0">De por vida</button>
+        </div>
+        <label>Nota <span class="muted">(opcional, solo la ves tú)</span><input type="text" name="nota" autocomplete="off" maxlength="80" placeholder="Pagó por PayPal, amigo, sorteo…" /></label>
+        <button class="btn primary lg full" type="submit">Dar VIP</button>
+        <p class="form-msg" id="msg-vip" role="alert"></p>
+      </form>
+
+      <div class="result" id="resultado" hidden>
+        <div class="res-head">
+          <div><div class="muted small">VIP para</div><b id="res-email"></b></div>
+          <span class="pill ok mono" id="res-hasta"></span>
+        </div>
+        <div class="lbl">Código VIP</div>
+        <textarea id="res-codigo" readonly rows="4" spellcheck="false"></textarea>
+        <div class="res-actions">
+          <button type="button" class="btn primary sm" id="copiar-codigo">Copiar código</button>
+          <button type="button" class="btn ghost sm" id="copiar-mensaje">Copiar mensaje para enviar</button>
+          <button type="button" class="btn ghost sm" id="bajar-codigo">Descargar .txt</button>
+        </div>
+        <p class="fine">Envíale el mensaje por TikTok, Discord o WhatsApp. Si lo copia desde un chat que tapa el texto con puntos (•••), mándale el archivo .txt.</p>
+      </div>
+    </section>
+
+    <section class="card adm-card">
+      <div class="res-head">
+        <div><span class="idx mono">Historial</span><h2 class="adm-h2">VIP entregados</h2></div>
+        <input type="search" id="buscar" placeholder="Buscar correo" autocomplete="off" />
+      </div>
+      <p class="fine" style="margin-top:4px">Se guarda solo en este navegador.</p>
+      <div class="tabla" id="historial"></div>
+    </section>
+  </div>
+</main>
+
+<div class="toast" id="toast" role="status"></div>
+<script src="codigos.js?v=1"></script>
+</body>
+</html>

@@ -257,7 +257,7 @@ async function confirmPayment(id) {
   try { cfg = await api('/api/config'); } catch { cfg = {}; }
   const hash = location.hash.slice(1);
   if (store.get()) {
-    try { render((await api('/api/yo')).cuenta); if (m) toast('Sesión iniciada'); return; } catch { store.set(''); }
+    try { const yo = await api('/api/yo'); render(yo.cuenta); $('#ir-admin').hidden = !yo.admin; if (m) toast('Sesión iniciada'); return; } catch { store.set(''); }
   }
   go(['crear', 'entrar', 'recuperar'].includes(hash) ? hash : 'entrar');
 })();

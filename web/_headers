@@ -8,3 +8,6 @@
 
 /admin.html
   X-Robots-Tag: noindex, nofollow
+
+/codigos.html
+  X-Robots-Tag: noindex, nofollow

@@ -11,7 +11,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" />
 <link rel="stylesheet" href="estilos.css?v=3" />
-<link rel="stylesheet" href="admin.css?v=1" />
+<link rel="stylesheet" href="admin.css?v=2" />
 </head>
 <body class="adm">
 <header class="nav">
@@ -21,72 +21,67 @@
       <span>TikZone</span>
     </a>
     <span class="mono adm-tag">Administración</span>
-    <div class="nav-cta" style="margin-left:auto"><button type="button" class="btn ghost sm" id="cerrar" hidden>Cerrar panel</button></div>
+    <div class="nav-cta" style="margin-left:auto"><a class="btn ghost sm" href="cuenta.html">Mi cuenta</a></div>
   </div>
 </header>
 
 <main class="wrap adm-main">
-  <!-- 1. Llave -->
-  <section class="card adm-card" id="paso-llave">
+  <!-- Cargando / sin sesión / sin permiso -->
+  <section class="card adm-card" id="aviso">
     <span class="idx mono">Acceso</span>
-    <h1 class="adm-h">Panel de VIP</h1>
-    <p class="muted">Para dar VIP, abre tu archivo de llave <b>licencias.pem</b> (está en la carpeta <span class="mono-in">claves-privadas</span> de tu PC). Solo lo lee este navegador: no se sube a internet ni se guarda.</p>
-    <label class="drop" id="drop">
-      <input type="file" id="llave" accept=".pem,.txt,.key" />
-      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>
-      <span><b>Elegir archivo de llave</b><small class="muted">o arrástralo aquí</small></span>
-    </label>
-    <p class="form-msg" id="msg-llave" role="alert"></p>
+    <h1 class="adm-h" id="aviso-t">Cargando…</h1>
+    <p class="muted" id="aviso-p"></p>
+    <a class="btn primary" id="aviso-btn" href="cuenta.html" hidden>Entrar en mi cuenta</a>
   </section>
 
-  <!-- 2. Panel -->
   <div id="panel" hidden>
+    <div class="stats">
+      <div class="card stat"><span class="muted small">VIP activos</span><b id="n-activos">0</b></div>
+      <div class="card stat"><span class="muted small">Pagando con PayPal</span><b id="n-paypal">0</b></div>
+      <div class="card stat"><span class="muted small">Regalados u otros</span><b id="n-regalo">0</b></div>
+    </div>
+
     <section class="card adm-card">
-      <span class="idx mono">Dar VIP</span>
-      <h2 class="adm-h2">Nuevo VIP</h2>
-      <form id="form-vip" method="dialog" novalidate>
+      <span class="idx mono">Regalar VIP</span>
+      <h2 class="adm-h2">Dar VIP a un correo</h2>
+      <form id="form-vip" novalidate>
         <label>Correo del usuario<input type="email" name="email" autocomplete="off" required placeholder="correo@del-usuario.com" /></label>
-        <div class="lbl">Duración</div>
-        <div class="seg" role="radiogroup" id="dur">
-          <button type="button" data-d="7">7 días</button>
-          <button type="button" data-d="30" class="on">1 mes</button>
-          <button type="button" data-d="90">3 meses</button>
-          <button type="button" data-d="365">1 año</button>
-          <button type="button" data-d="0">De por vida</button>
+        <div class="lbl">Tiempo</div>
+        <div class="seg seg4" role="radiogroup" id="dur">
+          <button type="button" data-d="7" role="radio">7 días</button>
+          <button type="button" data-d="30" role="radio" class="on" aria-checked="true">1 mes</button>
+          <button type="button" data-d="90" role="radio">3 meses</button>
+          <button type="button" data-d="365" role="radio">1 año</button>
         </div>
-        <label>Nota <span class="muted">(opcional, solo la ves tú)</span><input type="text" name="nota" autocomplete="off" maxlength="80" placeholder="Pagó por PayPal, amigo, sorteo…" /></label>
-        <button class="btn primary lg full" type="submit">Dar VIP</button>
+        <label>Nota <span class="muted">(opcional, solo la ven los admins)</span><input type="text" name="nota" autocomplete="off" maxlength="80" placeholder="Sorteo, amigo, pagó por otro lado…" /></label>
+        <button class="btn primary lg full" type="submit" id="dar">Dar 1 mes de VIP</button>
         <p class="form-msg" id="msg-vip" role="alert"></p>
       </form>
-
       <div class="result" id="resultado" hidden>
-        <div class="res-head">
-          <div><div class="muted small">VIP para</div><b id="res-email"></b></div>
-          <span class="pill ok mono" id="res-hasta"></span>
-        </div>
-        <div class="lbl">Código VIP</div>
-        <textarea id="res-codigo" readonly rows="4" spellcheck="false"></textarea>
-        <div class="res-actions">
-          <button type="button" class="btn primary sm" id="copiar-codigo">Copiar código</button>
-          <button type="button" class="btn ghost sm" id="copiar-mensaje">Copiar mensaje para enviar</button>
-          <button type="button" class="btn ghost sm" id="bajar-codigo">Descargar .txt</button>
-        </div>
-        <p class="fine">Envíale el mensaje por TikTok, Discord o WhatsApp. Si lo copia desde un chat que tapa el texto con puntos (•••), mándale el archivo .txt.</p>
+        <p class="res-ok" id="res-texto"></p>
+        <button type="button" class="btn ghost sm" id="copiar-mensaje">Copiar mensaje para enviarle</button>
       </div>
+      <p class="fine">Si ese correo aún no tiene cuenta, se le guarda el VIP: lo tendrá en cuanto entre con Discord (con ese mismo correo) en la web o en la app. Si ya tenía VIP, el tiempo se suma.</p>
     </section>
 
     <section class="card adm-card">
       <div class="res-head">
-        <div><span class="idx mono">Historial</span><h2 class="adm-h2">VIP entregados</h2></div>
-        <input type="search" id="buscar" placeholder="Buscar correo" autocomplete="off" />
+        <div><span class="idx mono">Usuarios</span><h2 class="adm-h2" id="lista-t">VIP activos</h2></div>
+        <input type="search" id="buscar" placeholder="Buscar cualquier correo" autocomplete="off" />
       </div>
-      <p class="fine" style="margin-top:4px">Se guarda solo en este navegador.</p>
+      <div class="tabla" id="lista"></div>
+    </section>
+
+    <section class="card adm-card">
+      <span class="idx mono">Historial</span>
+      <h2 class="adm-h2">Últimos movimientos</h2>
       <div class="tabla" id="historial"></div>
+      <p class="fine">¿Alguien sin cuenta ni Discord? Usa los <a href="codigos.html">códigos VIP firmados</a> (necesitan tu archivo de llave).</p>
     </section>
   </div>
 </main>
 
 <div class="toast" id="toast" role="status"></div>
-<script src="admin.js?v=1"></script>
+<script src="admin.js?v=2"></script>
 </body>
 </html>

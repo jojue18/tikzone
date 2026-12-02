@@ -33,6 +33,8 @@ const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS enlaces (sid TEXT PRIMARY KEY, uid TEXT NOT NULL, expira INTEGER NOT NULL)',
   'CREATE TABLE IF NOT EXISTS intentos (k TEXT PRIMARY KEY, n INTEGER NOT NULL, t INTEGER NOT NULL)',
   'CREATE TABLE IF NOT EXISTS ajustes (k TEXT PRIMARY KEY, v TEXT NOT NULL)',
+  // historial del panel de admin (VIP regalados o quitados a mano)
+  'CREATE TABLE IF NOT EXISTS regalos (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL, dias INTEGER NOT NULL, hasta INTEGER NOT NULL, admin TEXT NOT NULL, nota TEXT, t INTEGER NOT NULL)',
 ];
 
 // ---------- utilidades ----------
@@ -460,6 +462,17 @@ async function auth(env, request) {
   return u;
 }
 
+// ---------- panel de admin ----------
+// Administradores: variable ADMIN_EMAILS (correos separados por comas) y la cuenta con el correo confirmado.
+const adminList = (env) => String(env.ADMIN_EMAILS || '').split(',').map(cleanEmail).filter(Boolean);
+async function admin(env, request) {
+  const u = await auth(env, request);
+  if (!u.verificado || !adminList(env).includes(u.email)) fail(403, 'Esta cuenta no es administradora.');
+  return u;
+}
+const adminRow = (u) => ({ ...status(u), creado: Number(u.creado) || null });
+const DAY = 864e5;
+
 const routes = {
   'GET /api/salud': async (env) => ({ ok: true, llave: await keys(env).then(() => 'ok', (e) => (/Falta/.test(e.message) ? 'falta' : /no es la de/.test(e.message) ? 'otra' : 'mal copiada')), paypal: !!(env.PAYPAL_CLIENT_ID && env.PAYPAL_SECRET && await planOrEmpty(env)), google: googleOn(env), discord: discordOn(env), correo: mailOn(env), env: env.PAYPAL_ENV === 'live' ? 'live' : 'sandbox' }),
   // Solo datos públicos: el Client ID de PayPal es público por diseño; los secretos nunca salen
@@ -556,7 +569,56 @@ const routes = {
     return { licencia: await appLicense(env, u), cuenta: status(u) };
   },
 
-  'GET /api/yo': async (env, { request }) => ({ cuenta: status(await auth(env, request)) }),
+  'GET /api/yo': async (env, { request }) => {
+    const u = await auth(env, request);
+    return { cuenta: status(u), admin: !!u.verificado && adminList(env).includes(u.email) };
+  },
+
+  // Lista de VIP activos (o búsqueda por correo) y últimos movimientos del panel
+  'GET /api/admin/vips': async (env, { request, url }) => {
+    const a = await admin(env, request);
+    const q = cleanEmail(url.searchParams.get('q')).replace(/[%_\\]/g, '');
+    const rows = q
+      ? await env.DB.prepare("SELECT * FROM usuarios WHERE email LIKE ? ORDER BY vip_hasta DESC LIMIT 50").bind(`%${q}%`).all()
+      : await env.DB.prepare('SELECT * FROM usuarios WHERE vip_hasta > ? ORDER BY vip_hasta ASC LIMIT 500').bind(now()).all();
+    const hist = await env.DB.prepare('SELECT email, dias, hasta, admin, nota, t FROM regalos ORDER BY id DESC LIMIT 30').all();
+    const tot = await one(env, 'SELECT COUNT(*) AS n, SUM(CASE WHEN vip_src = ? THEN 1 ELSE 0 END) AS pp FROM usuarios WHERE vip_hasta > ?', 'paypal', now());
+    return { yo: a.email, usuarios: (rows.results || []).map(adminRow), historial: hist.results || [], activos: Number(tot?.n) || 0, paypal: Number(tot?.pp) || 0 };
+  },
+
+  // Regala días de VIP a un correo. Si aún no tiene cuenta, se crea vacía: al entrar con Discord, Google o
+  // registrarse con ese correo, ya tendrá el VIP.
+  'POST /api/admin/regalar': async (env, { request, body }) => {
+    const a = await admin(env, request);
+    const email = cleanEmail(body.email);
+    if (!EMAIL_RE.test(email)) fail(400, 'Escribe un correo válido.');
+    const dias = Math.floor(Number(body.dias));
+    if (!(dias >= 1 && dias <= 3660)) fail(400, 'Elige entre 1 día y 10 años.');
+    const nota = String(body.nota || '').trim().slice(0, 80) || null;
+    let u = await byEmail(env, email);
+    const nuevo = !u;
+    if (!u) {
+      await run(env, 'INSERT INTO usuarios (id, email, hash, verificado, creado) VALUES (?, ?, NULL, 0, ?)', crypto.randomUUID(), email, now());
+      u = await byEmail(env, email);
+    }
+    const hasta = Math.max(Number(u.vip_hasta) || 0, now()) + dias * DAY;
+    // si paga con PayPal se queda como «paypal» (así una suspensión del pago no borra lo regalado antes de tiempo)
+    const src = isPro(u) && u.vip_src === 'paypal' ? 'paypal' : 'regalo';
+    await run(env, 'UPDATE usuarios SET vip_hasta = ?, vip_src = ? WHERE id = ?', hasta, src, u.id);
+    await run(env, 'INSERT INTO regalos (email, dias, hasta, admin, nota, t) VALUES (?, ?, ?, ?, ?, ?)', email, dias, hasta, a.email, nota, now());
+    return { nuevo, usuario: adminRow(await byId(env, u.id)) };
+  },
+
+  // Quita el VIP ya (la app lo pierde al renovar la licencia, como mucho en 3 días). No cancela PayPal.
+  'POST /api/admin/quitar': async (env, { request, body }) => {
+    const a = await admin(env, request);
+    const u = await byEmail(env, cleanEmail(body.email));
+    if (!u) fail(404, 'No hay ninguna cuenta con ese correo.');
+    await run(env, 'UPDATE usuarios SET vip_hasta = ? WHERE id = ?', now(), u.id);
+    await run(env, 'INSERT INTO regalos (email, dias, hasta, admin, nota, t) VALUES (?, 0, ?, ?, ?, ?)', u.email, now(), a.email, String(body.nota || '').trim().slice(0, 80) || 'VIP quitado', now());
+    const v = await byId(env, u.id);
+    return { usuario: adminRow(v), avisoPaypal: v.vip_src === 'paypal' && v.sub_estado === 'ACTIVE' };
+  },
 
   'POST /api/paypal/activar': async (env, { request, body }) => {
     const u = await auth(env, request);
@@ -595,7 +657,7 @@ export async function handle(request, env) {
     let body = {};
     if (raw) { try { body = JSON.parse(raw); } catch { fail(400, 'JSON no válido.'); } }
     if (typeof body !== 'object' || !body) body = {};
-    return json(200, await fn(env, { request, body, raw, ip }));
+    return json(200, await fn(env, { request, body, raw, ip, url }));
   } catch (e) {
     if (e instanceof HttpError) return json(e.code, { error: e.message, ...(e.extra || {}) });
     console.error(url.pathname, e);

@@ -1,4 +1,4 @@
-/* Panel de administración (admin.html): dar VIP firmando códigos en el navegador. */
+/* Panel de administración: admin.html (VIP por correo con la API) y codigos.html (códigos firmados en el navegador). */
 .adm { min-height: 100vh; }
 [hidden] { display: none !important; }
 .adm-tag { color: var(--muted); padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; }
@@ -30,7 +30,30 @@ textarea { display: block; width: 100%; padding: 10px 12px; border-radius: 8px; 
 .fila .st.ok { color: #8ef0c8; }
 .fila .st.off { color: #fda4af; }
 .vacio { padding: 22px; text-align: center; color: var(--dim); font-size: 13px; background: #12151d; }
+/* admin.html */
+#panel { display: grid; gap: 16px; }
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.stat { padding: 16px 18px; display: grid; gap: 4px; }
+.stat b { font-size: 28px; color: #fff; font-variant-numeric: tabular-nums; }
+.small { font-size: 12px; }
+.seg.seg4 { grid-template-columns: repeat(4, 1fr); }
+.fila.fila-u { grid-template-columns: 1fr auto auto; }
+.acc { display: flex; gap: 6px; justify-content: flex-end; }
+.btn.xs { height: 28px; padding: 0 10px; font-size: 12px; }
+.btn.bad { color: #fda4af; }
+.btn.bad:hover { border-color: rgba(244, 63, 94, .4); background: rgba(244, 63, 94, .1); }
+.btn:disabled { opacity: .5; pointer-events: none; }
+.res-ok { margin: 0 0 10px; color: #8ef0c8; font-size: 14px; }
+.fine a { color: var(--accent); }
+
 @media (max-width: 620px) {
+  .adm-tag { display: none; }
+  .stats { grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+  .stat { padding: 12px; }
+  .stat b { font-size: 22px; }
+  .seg.seg4 { grid-template-columns: repeat(2, 1fr); }
+  .fila.fila-u { grid-template-columns: 1fr auto; }
+  .fila.fila-u .acc { grid-column: 1 / -1; justify-content: flex-start; }
   .seg { grid-template-columns: repeat(3, 1fr); }
   .res-head { flex-wrap: wrap; }
   #buscar { width: 100%; }
