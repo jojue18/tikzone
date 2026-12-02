@@ -28,11 +28,6 @@
 .host-t { min-width: 0; }
 .ph-screen { position: relative; flex: 1; min-height: 0; overflow: hidden; isolation: isolate; }
 .ph-screen video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: -2; }
-.ph-shade { position: absolute; inset: 0; z-index: -1; background: linear-gradient(180deg, transparent 0%, transparent 55%, rgba(0,0,0,.75) 100%); }
-.phone2.shake { animation: shake .45s cubic-bezier(.36,.07,.19,.97) both; }
-.phone2.shake-big { animation: shake-big .7s cubic-bezier(.36,.07,.19,.97) both; }
-@keyframes shake { 20%, 60% { transform: translateX(-6px) rotate(-.6deg); } 40%, 80% { transform: translateX(6px) rotate(.6deg); } }
-@keyframes shake-big { 10%, 50%, 90% { transform: translate(-10px, 4px) rotate(-1.2deg); } 30%, 70% { transform: translate(10px, -4px) rotate(1.2deg); } }
 
 .host-av { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: #fff; font-weight: 700; }
 .host-t b { display: block; color: #fff; font-weight: 600; }
@@ -46,8 +41,6 @@
 .tug-mark { position: absolute; top: -3px; bottom: -3px; left: 0; width: 3px; border-radius: 2px; background: #fff; transform: translateX(calc(var(--p, .5) * (100cqw - 3px))); transition: transform .5s cubic-bezier(.2,.9,.3,1.3); }
 .tug-bar { container-type: inline-size; }
 
-/* alertas abajo, sobre el chat: lejos del contador y de las alertas grabadas en el vídeo */
-.ph-alerts { position: absolute; left: 10px; right: 18%; bottom: 74px; display: grid; gap: 6px; }
 .alert2 { display: flex; align-items: center; gap: 8px; padding: 5px 10px 5px 5px; border-radius: 999px; background: rgba(10,10,16,.78); backdrop-filter: blur(6px); font-size: 12px; line-height: 1.2; border-left: 3px solid var(--c); animation: alert-in .35s cubic-bezier(.2,.9,.3,1.3) both; }
 .alert2.out { animation: alert-out .3s ease-out both; }
 .alert2 .av { flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--h); }
@@ -59,36 +52,10 @@
 @keyframes alert-in { from { opacity: 0; transform: translateX(-24px) scale(.9); } to { opacity: 1; transform: none; } }
 @keyframes alert-out { to { opacity: 0; transform: translateX(-16px); } }
 
-/* regalo grande: tarjeta con fondo propio para leerse limpio encima del HUD del vídeo */
-.ph-big { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; z-index: 2; }
-.ph-big:has(.big2) { background: rgba(5,6,10,.45); }
-.big2 { display: grid; justify-items: center; min-width: 62%; padding: 16px 18px 14px; border-radius: 18px; background: rgba(12,14,20,.86); border: 1px solid var(--c); box-shadow: 0 0 40px -6px var(--c), 0 20px 50px rgba(0,0,0,.6); backdrop-filter: blur(8px); animation: big-in .6s cubic-bezier(.2,.9,.3,1.3) both; }
-.big2.out { animation: big-out .4s ease-in both; }
-.big2 img { width: 96px; height: 96px; object-fit: contain; filter: drop-shadow(0 8px 24px rgba(0,0,0,.6)); }
-.big2 .who { margin-top: 4px; font: 400 20px/1 'Lilita One', Inter, sans-serif; color: #fff; text-shadow: 0 2px 10px rgba(0,0,0,.7); }
-.big2 .coins { display: inline-flex; align-items: center; gap: 5px; font: 400 18px/1.2 'Lilita One', Inter, sans-serif; color: var(--coin); text-shadow: 0 2px 8px rgba(0,0,0,.7); font-variant-numeric: tabular-nums; }
-.big2 .fxname { margin-top: 6px; padding: 3px 10px; border-radius: 999px; background: var(--c); color: #0b0d12; font-size: 12px; font-weight: 700; }
-@keyframes big-in { 0% { opacity: 0; transform: scale(.4) rotate(-8deg); } 100% { opacity: 1; transform: none; } }
-@keyframes big-out { to { opacity: 0; transform: scale(1.15) translateY(-10px); } }
 
-.ph-chat { position: absolute; left: 10px; right: 30%; bottom: 14px; display: grid; gap: 4px; font-size: 12px; line-height: 1.3; }
-.ph-chat p { margin: 0; color: #e8eaf0; text-shadow: 0 1px 4px rgba(0,0,0,.8); animation: chat-in .3s ease-out both; }
-.ph-chat p b { color: #c9cdd8; font-weight: 600; margin-right: 4px; }
-@keyframes chat-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 
-.ph-hearts { position: absolute; right: 14px; bottom: 60px; width: 40px; height: 60%; pointer-events: none; }
-.heart { position: absolute; bottom: 0; left: 8px; width: 26px; height: 26px; color: var(--c); animation: float-up 1.6s ease-out both; }
-@keyframes float-up { 0% { opacity: 0; transform: translate(0, 0) scale(.4); } 15% { opacity: 1; transform: translate(0, -20px) scale(1); } 100% { opacity: 0; transform: translate(var(--dx), -280px) scale(.8) rotate(var(--r)); } }
 
-.ph-flash { position: absolute; inset: 0; pointer-events: none; opacity: 0; box-shadow: inset 0 0 60px 10px var(--c, transparent); }
-.ph-flash.on { animation: flash .7s ease-out both; }
-@keyframes flash { 0% { opacity: 1; } 100% { opacity: 0; } }
 
-.ph-tap { position: absolute; inset: 0; border: 0; background: transparent; cursor: pointer; }
-.ph-tap .tap-hint { position: absolute; left: 50%; top: 40%; transform: translateX(-50%); white-space: nowrap; }
-.ph-tap:focus-visible { outline: 2px solid #fff; outline-offset: -6px; border-radius: 24px; }
-.tap-hint { padding: 6px 12px; border-radius: 999px; background: rgba(0,0,0,.55); color: #fff; font-size: 12px; font-weight: 600; transition: opacity .3s; }
-.tap-hint.gone { opacity: 0; }
 
 /* bandeja de regalos */
 .tray { width: 100%; }
@@ -106,6 +73,10 @@
 .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; }
 .dot.bad { margin-left: 8px; }
 .dot.ok { background: var(--hero); } .dot.bad { background: var(--villain); }
+/* alertas de la demo: debajo de la bandeja, fuera del vídeo (altura fija para que no salte) */
+.feed { display: grid; align-content: start; gap: 6px; margin-top: 14px; min-height: 126px; }
+.feed .alert2 { border-radius: 10px; background: rgb(21 24 33 / .9); border: 1px solid var(--line); border-left: 3px solid var(--c); }
+.feed .alert2.mine { border-color: var(--c); }
 
 /* ---------- secciones ---------- */
 .band { padding: 80px 0; border-top: 1px solid var(--line); }
@@ -221,7 +192,7 @@
   .cta-row .btn { flex: 1 1 100%; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .phone2.shake, .phone2.shake-big, .alert2, .big2, .ph-chat p, .heart { animation-duration: .01ms !important; }
+  .alert2 { animation-duration: .01ms !important; }
   .gbtn:hover, .fx li:hover, .incl li:hover { transform: none; }
   .hint-dot::after { animation: none; }
 }
