@@ -465,9 +465,10 @@ async function auth(env, request) {
 // ---------- panel de admin ----------
 // Administradores: variable ADMIN_EMAILS (correos separados por comas) y la cuenta con el correo confirmado.
 const adminList = (env) => String(env.ADMIN_EMAILS || '').split(',').map(cleanEmail).filter(Boolean);
+// Para quien no es admin (o no ha entrado) estas rutas responden igual que una que no existe.
 async function admin(env, request) {
-  const u = await auth(env, request);
-  if (!u.verificado || !adminList(env).includes(u.email)) fail(403, 'Esta cuenta no es administradora.');
+  const u = await auth(env, request).catch(() => fail(404, 'No existe.'));
+  if (!u.verificado || !adminList(env).includes(u.email)) fail(404, 'No existe.');
   return u;
 }
 const adminRow = (u) => ({ ...status(u), creado: Number(u.creado) || null });
@@ -571,7 +572,7 @@ const routes = {
 
   'GET /api/yo': async (env, { request }) => {
     const u = await auth(env, request);
-    return { cuenta: status(u), admin: !!u.verificado && adminList(env).includes(u.email) };
+    return { cuenta: status(u), ...(u.verificado && adminList(env).includes(u.email) ? { admin: true } : {}) };
   },
 
   // Lista de VIP activos (o búsqueda por correo) y últimos movimientos del panel

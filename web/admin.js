@@ -32,12 +32,12 @@
     return j;
   }
 
-  function aviso(t, p, btn) {
-    $('#aviso').hidden = false;
+  // A quien no es admin (o no ha entrado) se le enseña una página de «no encontrada»: ni rastro del panel.
+  function noExiste() {
+    document.title = 'Página no encontrada · TikZone';
+    $('#cargando').hidden = true;
+    $('#no-existe').hidden = false;
     $('#panel').hidden = true;
-    $('#aviso-t').textContent = t;
-    $('#aviso-p').textContent = p;
-    $('#aviso-btn').hidden = !btn;
   }
 
   // ---------- lista y estadísticas ----------
@@ -134,15 +134,16 @@
 
   // ---------- inicio ----------
   (async () => {
-    if (!token()) return aviso('Entra primero', 'Inicia sesión en tu cuenta de TikZone (con Discord) y vuelve a esta página.', true);
+    if (!token()) return noExiste();
     try {
       await cargar();
+      document.title = 'TikZone · Administración';
       $('#aviso').hidden = true;
+      $('#tag').hidden = false;
+      $('#mi-cuenta').hidden = false;
       $('#panel').hidden = false;
     } catch (err) {
-      if (err.code === 401) aviso('Tu sesión ha caducado', 'Vuelve a entrar en tu cuenta y abre otra vez el panel.', true);
-      else if (err.code === 403) aviso('Sin permiso', 'Esta cuenta no es administradora de TikZone.', false);
-      else aviso('No se pudo cargar', err.message, false);
+      if (err.code === 0) { $('#cargando').hidden = true; toast(err.message); } else noExiste();
     }
   })();
 })();
