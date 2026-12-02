@@ -170,7 +170,8 @@ function appLicense(env, u) {
 }
 const noVip = () => fail(402, 'Tu cuenta no tiene VIP activo. Actívalo en la web de TikZone (8 USD/mes) y vuelve a entrar.');
 
-// ---------- correos (Resend) ----------
+// ---------- correos (Resend con dominio propio, o Brevo gratis sin dominio) ----------
+const mailOn = (env) => !!(env.RESEND_API_KEY || env.BREVO_API_KEY);
 async function sendMail(env, to, subject, code, intro) {
   const text = `${intro}\n\nTu código: ${code}\n\nCaduca en ${CODE_MIN} minutos. Si no fuiste tú, ignora este correo.\n\nTikZone`;
   const html = `<!doctype html><html><body style="margin:0;background:#0b0d12;font-family:Inter,Segoe UI,Arial,sans-serif;color:#e8eaf0">
@@ -180,15 +181,24 @@ async function sendMail(env, to, subject, code, intro) {
 <div style="font:700 34px/1 Consolas,monospace;letter-spacing:8px;color:#fff;background:#151821;border:1px solid #2a2f3c;border-radius:12px;padding:20px;text-align:center">${code}</div>
 <p style="font-size:13px;color:#9298a8;margin:20px 0 0">Caduca en ${CODE_MIN} minutos. Si no fuiste tú, ignora este correo.</p>
 </div></body></html>`;
-  if (!env.RESEND_API_KEY) {
+  if (!mailOn(env)) {
     if (env.DEV === '1') return; // pruebas locales: el código vuelve en la respuesta (devCodigo)
     fail(503, 'El envío de correos aún no está configurado. Inténtalo más tarde.');
   }
-  const r = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ from: env.MAIL_FROM || 'TikZone <no-responder@tikzone.app>', to: [to], subject, text, html }),
-  });
+  const from = env.MAIL_FROM || 'TikZone <no-responder@tikzone.app>';
+  // Brevo: el remitente es un correo verificado en Brevo (sirve un Gmail), «Nombre <correo>» o solo el correo.
+  const fm = /^\s*(?:(.*?)\s*<([^>]+)>|([^<>\s]+))\s*$/.exec(from) || [];
+  const r = env.RESEND_API_KEY
+    ? await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ from, to: [to], subject, text, html }),
+    })
+    : await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: { 'api-key': env.BREVO_API_KEY, 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({ sender: { name: fm[1] || 'TikZone', email: fm[2] || fm[3] }, to: [{ email: to }], subject, textContent: text, htmlContent: html }),
+    });
   if (!r.ok) fail(502, 'No se pudo enviar el correo. Inténtalo en un minuto.');
 }
 const MAILS = {
@@ -201,7 +211,7 @@ async function sendCode(env, email, tipo) {
   await run(env, 'INSERT OR REPLACE INTO codigos (email, tipo, hash, expira, intentos) VALUES (?, ?, ?, ?, 0)',
     email, tipo, await sha(`${tipo}:${email}:${code}`), now() + CODE_MIN * 60e3);
   await sendMail(env, email, MAILS[tipo][0], code, MAILS[tipo][1]);
-  return env.DEV === '1' && !env.RESEND_API_KEY ? { devCodigo: code } : {};
+  return env.DEV === '1' && !mailOn(env) ? { devCodigo: code } : {};
 }
 async function useCode(env, email, tipo, code) {
   const c = await one(env, 'SELECT * FROM codigos WHERE email = ? AND tipo = ?', email, tipo);
@@ -410,7 +420,7 @@ async function auth(env, request) {
 }
 
 const routes = {
-  'GET /api/salud': async (env) => ({ ok: true, llave: await keys(env).then(() => 'ok', (e) => (/Falta/.test(e.message) ? 'falta' : /no es la de/.test(e.message) ? 'otra' : 'mal copiada')), paypal: !!(env.PAYPAL_CLIENT_ID && env.PAYPAL_SECRET && await planOrEmpty(env)), google: googleOn(env), correo: !!env.RESEND_API_KEY, env: env.PAYPAL_ENV === 'live' ? 'live' : 'sandbox' }),
+  'GET /api/salud': async (env) => ({ ok: true, llave: await keys(env).then(() => 'ok', (e) => (/Falta/.test(e.message) ? 'falta' : /no es la de/.test(e.message) ? 'otra' : 'mal copiada')), paypal: !!(env.PAYPAL_CLIENT_ID && env.PAYPAL_SECRET && await planOrEmpty(env)), google: googleOn(env), correo: mailOn(env), env: env.PAYPAL_ENV === 'live' ? 'live' : 'sandbox' }),
   // Solo datos públicos: el Client ID de PayPal es público por diseño; los secretos nunca salen
   'GET /api/config': async (env) => ({ paypalClientId: env.PAYPAL_CLIENT_ID || '', paypalPlanId: await planOrEmpty(env), paypalEnv: env.PAYPAL_ENV === 'live' ? 'live' : 'sandbox', price: PRICE, google: googleOn(env) }),
 
