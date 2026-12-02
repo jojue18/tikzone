@@ -32,6 +32,7 @@ const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS subs (id TEXT PRIMARY KEY, uid TEXT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS enlaces (sid TEXT PRIMARY KEY, uid TEXT NOT NULL, expira INTEGER NOT NULL)',
   'CREATE TABLE IF NOT EXISTS intentos (k TEXT PRIMARY KEY, n INTEGER NOT NULL, t INTEGER NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS ajustes (k TEXT PRIMARY KEY, v TEXT NOT NULL)',
 ];
 
 // ---------- utilidades ----------
@@ -239,6 +240,31 @@ async function paypal(env, pathname, { method = 'GET', body } = {}) {
   return { ok: r.ok, status: r.status, data };
 }
 
+// Plan «TikZone VIP» de 8 USD/mes. Si no está en PAYPAL_PLAN_ID, el servidor lo crea él solo la primera
+// vez (con las credenciales de PayPal) y lo guarda en D1, así no hace falta ejecutar nada a mano.
+let planCache = { k: '', v: '' };
+async function planId(env) {
+  if (env.PAYPAL_PLAN_ID) return env.PAYPAL_PLAN_ID;
+  if (!env.PAYPAL_CLIENT_ID || !env.PAYPAL_SECRET) return '';
+  const k = `paypal_plan_${env.PAYPAL_ENV === 'live' ? 'live' : 'sandbox'}_${env.PAYPAL_CLIENT_ID.slice(0, 12)}`;
+  if (planCache.k === k) return planCache.v;
+  const saved = (await one(env, 'SELECT v FROM ajustes WHERE k = ?', k))?.v;
+  if (saved) { planCache = { k, v: saved }; return saved; }
+  const prod = await paypal(env, '/v1/catalogs/products', { method: 'POST', body: { name: 'TikZone VIP', description: 'Juegos 3D interactivos para TikTok LIVE', type: 'SERVICE', category: 'SOFTWARE' } });
+  if (!prod.data?.id) return '';
+  const plan = await paypal(env, '/v1/billing/plans', { method: 'POST', body: {
+    product_id: prod.data.id, name: 'TikZone VIP mensual', description: `TikZone Pro - ${PRICE.amount} USD al mes, cancela cuando quieras`, status: 'ACTIVE',
+    billing_cycles: [{ frequency: { interval_unit: 'MONTH', interval_count: 1 }, tenure_type: 'REGULAR', sequence: 1, total_cycles: 0, pricing_scheme: { fixed_price: { value: String(PRICE.amount), currency_code: 'USD' } } }],
+    payment_preferences: { auto_bill_outstanding: true, setup_fee_failure_action: 'CANCEL', payment_failure_threshold: 2 },
+  } });
+  if (!plan.data?.id) return '';
+  await run(env, 'INSERT OR IGNORE INTO ajustes (k, v) VALUES (?, ?)', k, plan.data.id);
+  const v = (await one(env, 'SELECT v FROM ajustes WHERE k = ?', k))?.v || plan.data.id; // si dos lo crearon a la vez, gana el primero
+  planCache = { k, v };
+  return v;
+}
+const planOrEmpty = (env) => planId(env).catch(() => '');
+
 // Lee la suscripción en PayPal y actualiza el VIP de su dueño. Devuelve el usuario actualizado o null.
 async function syncSubscription(env, subId, expectUid) {
   subId = String(subId || '');
@@ -246,7 +272,8 @@ async function syncSubscription(env, subId, expectUid) {
   const r = await paypal(env, `/v1/billing/subscriptions/${subId}`);
   if (!r.ok || !r.data) fail(404, 'PayPal no encuentra esa suscripción.');
   const s = r.data;
-  if (env.PAYPAL_PLAN_ID && s.plan_id !== env.PAYPAL_PLAN_ID) fail(400, 'La suscripción no es de TikZone VIP.');
+  const plan = await planOrEmpty(env);
+  if (plan && s.plan_id !== plan) fail(400, 'La suscripción no es de TikZone VIP.');
   const owner = (await one(env, 'SELECT uid FROM subs WHERE id = ?', subId))?.uid || null;
   const uid = s.custom_id || owner;
   if (expectUid && uid !== expectUid) fail(403, 'Esa suscripción pertenece a otra cuenta.');
@@ -383,9 +410,9 @@ async function auth(env, request) {
 }
 
 const routes = {
-  'GET /api/salud': async (env) => ({ ok: true, llave: await keys(env).then(() => 'ok', (e) => (/Falta/.test(e.message) ? 'falta' : /no es la de/.test(e.message) ? 'otra' : 'mal copiada')), paypal: !!(env.PAYPAL_CLIENT_ID && env.PAYPAL_SECRET && env.PAYPAL_PLAN_ID), google: googleOn(env), correo: !!env.RESEND_API_KEY, env: env.PAYPAL_ENV === 'live' ? 'live' : 'sandbox' }),
+  'GET /api/salud': async (env) => ({ ok: true, llave: await keys(env).then(() => 'ok', (e) => (/Falta/.test(e.message) ? 'falta' : /no es la de/.test(e.message) ? 'otra' : 'mal copiada')), paypal: !!(env.PAYPAL_CLIENT_ID && env.PAYPAL_SECRET && await planOrEmpty(env)), google: googleOn(env), correo: !!env.RESEND_API_KEY, env: env.PAYPAL_ENV === 'live' ? 'live' : 'sandbox' }),
   // Solo datos públicos: el Client ID de PayPal es público por diseño; los secretos nunca salen
-  'GET /api/config': (env) => ({ paypalClientId: env.PAYPAL_CLIENT_ID || '', paypalPlanId: env.PAYPAL_PLAN_ID || '', paypalEnv: env.PAYPAL_ENV === 'live' ? 'live' : 'sandbox', price: PRICE, google: googleOn(env) }),
+  'GET /api/config': async (env) => ({ paypalClientId: env.PAYPAL_CLIENT_ID || '', paypalPlanId: await planOrEmpty(env), paypalEnv: env.PAYPAL_ENV === 'live' ? 'live' : 'sandbox', price: PRICE, google: googleOn(env) }),
 
   'POST /api/registro': async (env, { body, ip }) => {
     if (await limited(env, `reg:${ip}`, 8, 10 * 60e3)) fail(429, 'Demasiados registros desde esta conexión. Prueba más tarde.');
