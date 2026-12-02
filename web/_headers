@@ -1,0 +1,10 @@
+# Cabeceras de seguridad de la web en Cloudflare Pages (la API pone las suyas en nube/api.js)
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  X-Frame-Options: DENY
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://www.paypal.com https://*.paypal.com https://*.paypalobjects.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://*.paypal.com https://*.paypalobjects.com; media-src 'self'; connect-src 'self' https://*.paypal.com; frame-src https://*.paypal.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'
+
+/admin.html
+  X-Robots-Tag: noindex, nofollow

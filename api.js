@@ -1,0 +1,520 @@
+// API de TikZone en Cloudflare (Pages Functions + base de datos D1). Encendida 24/7 y sin servidor propio.
+// Solo usa lo estándar de la web (fetch, WebCrypto), así que también corre en Node para las pruebas
+// (scripts/nube-local.mjs y scripts/prueba-nube.mjs).
+//
+// Cuentas:
+//   - Registro con correo + contraseña → código de 6 dígitos al correo (Resend) → cuenta confirmada.
+//   - Entrar con Google (OAuth). En la app: la app abre el navegador con un «sid» aleatorio y pregunta a
+//     /api/google/app hasta que el usuario termina en Google.
+//   - Olvidé mi contraseña: código al correo y contraseña nueva.
+// VIP:
+//   - Suscripción de PayPal de 8 USD/mes. La web manda el subscriptionID; el servidor NO se fía: lo pide a
+//     PayPal con su secreto y comprueba plan, estado y dueño. Los webhooks (firma comprobada con PayPal)
+//     renuevan, cancelan o suspenden.
+//   - La app recibe una licencia firmada con Ed25519 (3 días, se renueva sola). La clave pública está en
+//     la app (electron/licenseKey.cjs); sin la privada nadie puede fabricar una licencia.
+//
+// Variables (Cloudflare → tu proyecto de Pages → Settings → Variables and Secrets). Ver nube/README.md.
+
+const PRICE = { amount: 8, currency: 'USD' };
+const APP_LICENSE_DAYS = 3;
+const WEB_TOKEN_DAYS = 7;
+const GRACE_MS = 2 * 864e5; // margen tras la fecha de cobro por si PayPal tarda
+const CODE_MIN = 15; // validez de los códigos por correo
+// Clave pública de las licencias (la misma que lleva la app). La privada se pega como secreto en Cloudflare.
+const PUBLIC_X = 'gjogeLYyaRVdFDN-9PnxtAPS8zDKgdQonoV6HZf36n8';
+
+const SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS usuarios (id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, hash TEXT, google TEXT UNIQUE,
+     verificado INTEGER NOT NULL DEFAULT 0, creado INTEGER NOT NULL, vip_hasta INTEGER NOT NULL DEFAULT 0, vip_src TEXT,
+     sub_id TEXT, sub_estado TEXT)`,
+  'CREATE TABLE IF NOT EXISTS codigos (email TEXT NOT NULL, tipo TEXT NOT NULL, hash TEXT NOT NULL, expira INTEGER NOT NULL, intentos INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (email, tipo))',
+  'CREATE TABLE IF NOT EXISTS subs (id TEXT PRIMARY KEY, uid TEXT NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS enlaces (sid TEXT PRIMARY KEY, uid TEXT NOT NULL, expira INTEGER NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS intentos (k TEXT PRIMARY KEY, n INTEGER NOT NULL, t INTEGER NOT NULL)',
+];
+
+// ---------- utilidades ----------
+class HttpError extends Error { constructor(code, msg, extra) { super(msg); this.code = code; this.extra = extra; } }
+const fail = (code, msg, extra) => { throw new HttpError(code, msg, extra); };
+const enc = new TextEncoder();
+const b64u = (buf) => {
+  const a = new Uint8Array(buf);
+  let s = '';
+  for (let i = 0; i < a.length; i++) s += String.fromCharCode(a[i]);
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+};
+const unb64u = (s) => Uint8Array.from(atob(String(s).replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((String(s).length + 3) % 4)), (c) => c.charCodeAt(0));
+const jsonB64u = (o) => b64u(enc.encode(JSON.stringify(o)));
+const parseB64u = (s) => JSON.parse(new TextDecoder().decode(unb64u(s)));
+const randomId = (bytes = 16) => b64u(crypto.getRandomValues(new Uint8Array(bytes)));
+const sha = async (s) => b64u(await crypto.subtle.digest('SHA-256', enc.encode(s)));
+const sameStr = (a, b) => { a = String(a); b = String(b); let d = a.length ^ b.length; for (let i = 0; i < Math.min(a.length, b.length); i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i); return d === 0; };
+const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/;
+const cleanEmail = (e) => String(e || '').trim().toLowerCase().slice(0, 254);
+const now = () => Date.now();
+
+// ---------- llaves y tokens (JWT EdDSA) ----------
+let keyCache = null;
+async function keys(env) {
+  if (keyCache) return keyCache;
+  const pem = String(env.LICENSE_PRIVATE_KEY || '');
+  if (!pem.includes('PRIVATE KEY')) fail(503, 'Falta la llave de licencias en el servidor (LICENSE_PRIVATE_KEY).');
+  const der = Uint8Array.from(atob(pem.replace(/-----[^-]+-----/g, '').replace(/\s+/g, '')), (c) => c.charCodeAt(0));
+  const priv = await crypto.subtle.importKey('pkcs8', der, { name: 'Ed25519' }, false, ['sign']);
+  const x = env.LICENSE_PUBLIC_X || PUBLIC_X; // LICENSE_PUBLIC_X solo para pruebas con una llave de usar y tirar
+  const pub = await crypto.subtle.importKey('jwk', { kty: 'OKP', crv: 'Ed25519', x }, { name: 'Ed25519' }, false, ['verify']);
+  // la llave privada tiene que ser la pareja de la pública de la app: si no, la app rechazaría todo
+  const probe = enc.encode('tikzone');
+  if (!(await crypto.subtle.verify({ name: 'Ed25519' }, pub, await crypto.subtle.sign({ name: 'Ed25519' }, priv, probe), probe))) {
+    fail(503, 'La llave del servidor no es la de la app de TikZone.');
+  }
+  return (keyCache = { priv, pub });
+}
+async function sign(env, payload) {
+  const { priv } = await keys(env);
+  const body = `${jsonB64u({ alg: 'EdDSA', typ: 'JWT' })}.${jsonB64u(payload)}`;
+  return `${body}.${b64u(await crypto.subtle.sign({ name: 'Ed25519' }, priv, enc.encode(body)))}`;
+}
+async function verify(env, jwt, aud) {
+  try {
+    const [h, p, s] = String(jwt || '').split('.');
+    if (!h || !p || !s || jwt.length > 4096) return null;
+    const { pub } = await keys(env);
+    if (!(await crypto.subtle.verify({ name: 'Ed25519' }, pub, unb64u(s), enc.encode(`${h}.${p}`)))) return null;
+    const d = parseB64u(p);
+    if (d.aud !== aud || !(Number(d.exp) * 1000 > now())) return null;
+    return d;
+  } catch (e) {
+    if (e instanceof HttpError) throw e;
+    return null;
+  }
+}
+
+// ---------- contraseñas (PBKDF2-SHA256; Cloudflare admite hasta 100.000 iteraciones) ----------
+const PBKDF2_IT = 100000;
+async function derive(pw, salt, it) {
+  const k = await crypto.subtle.importKey('raw', enc.encode(String(pw)), 'PBKDF2', false, ['deriveBits']);
+  return b64u(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: it }, k, 256));
+}
+async function hashPassword(pw) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  return `pbkdf2$${PBKDF2_IT}$${b64u(salt)}$${await derive(pw, salt, PBKDF2_IT)}`;
+}
+async function checkPassword(pw, stored) {
+  const [alg, it, salt, h] = String(stored || '').split('$');
+  if (alg !== 'pbkdf2' || !h) { await derive(pw, new Uint8Array(16), PBKDF2_IT); return false; } // mismo tiempo
+  return sameStr(await derive(pw, unb64u(salt), Number(it)), h);
+}
+function checkNewPassword(pw) {
+  pw = String(pw || '');
+  if (pw.length < 8) fail(400, 'La contraseña debe tener al menos 8 caracteres.');
+  if (pw.length > 200) fail(400, 'Contraseña demasiado larga.');
+  return pw;
+}
+
+// ---------- base de datos ----------
+const one = (env, sql, ...a) => env.DB.prepare(sql).bind(...a).first();
+const run = (env, sql, ...a) => env.DB.prepare(sql).bind(...a).run();
+let schemaReady = false;
+async function ensureSchema(env) {
+  if (schemaReady) return;
+  if (!env.DB) fail(503, 'Falta la base de datos (enlace D1 llamado DB).');
+  await env.DB.batch(SCHEMA.map((s) => env.DB.prepare(s)));
+  schemaReady = true;
+}
+const byEmail = (env, email) => one(env, 'SELECT * FROM usuarios WHERE email = ?', email);
+const byId = (env, id) => one(env, 'SELECT * FROM usuarios WHERE id = ?', String(id || ''));
+
+// Límite de intentos guardado en D1 (los Workers no comparten memoria)
+async function limited(env, k, max, windowMs) {
+  const t = now();
+  const r = await one(env, 'SELECT n, t FROM intentos WHERE k = ?', k);
+  if (!r || t - r.t > windowMs) {
+    await run(env, 'INSERT OR REPLACE INTO intentos (k, n, t) VALUES (?, 1, ?)', k, t);
+    if (Math.random() < 0.02) await run(env, 'DELETE FROM intentos WHERE t < ?', t - 864e5);
+    return false;
+  }
+  await run(env, 'UPDATE intentos SET n = n + 1 WHERE k = ?', k);
+  return r.n + 1 > max;
+}
+
+// ---------- estado de la cuenta y licencias ----------
+const isPro = (u) => Number(u.vip_hasta) > now();
+const status = (u) => ({
+  id: u.id, // va en custom_id de la suscripción de PayPal
+  email: u.email,
+  google: !!u.google,
+  password: !!u.hash,
+  pro: isPro(u),
+  until: Number(u.vip_hasta) || null,
+  source: u.vip_src || null,
+  subscription: u.sub_id ? { id: u.sub_id, state: u.sub_estado || null } : null,
+});
+function webToken(env, u) {
+  const t = Math.floor(now() / 1000);
+  return sign(env, { sub: u.email, uid: u.id, aud: 'web', iat: t, exp: t + WEB_TOKEN_DAYS * 86400 });
+}
+function appLicense(env, u) {
+  const t = Math.floor(now() / 1000);
+  const until = Number(u.vip_hasta) || 0;
+  const exp = Math.min(t + APP_LICENSE_DAYS * 86400, Math.floor(until / 1000));
+  return sign(env, { sub: u.email, uid: u.id, plan: 'pro', src: u.vip_src || 'paypal', until, aud: 'app', iat: t, exp });
+}
+const noVip = () => fail(402, 'Tu cuenta no tiene VIP activo. Actívalo en la web de TikZone (8 USD/mes) y vuelve a entrar.');
+
+// ---------- correos (Resend) ----------
+async function sendMail(env, to, subject, code, intro) {
+  const text = `${intro}\n\nTu código: ${code}\n\nCaduca en ${CODE_MIN} minutos. Si no fuiste tú, ignora este correo.\n\nTikZone`;
+  const html = `<!doctype html><html><body style="margin:0;background:#0b0d12;font-family:Inter,Segoe UI,Arial,sans-serif;color:#e8eaf0">
+<div style="max-width:460px;margin:0 auto;padding:36px 24px">
+<div style="font-weight:700;font-size:18px;color:#fff;margin-bottom:24px"><span style="color:#8b5cf6">&#9632;</span> TikZone</div>
+<p style="font-size:15px;line-height:1.55;color:#c9cdd8;margin:0 0 20px">${intro}</p>
+<div style="font:700 34px/1 Consolas,monospace;letter-spacing:8px;color:#fff;background:#151821;border:1px solid #2a2f3c;border-radius:12px;padding:20px;text-align:center">${code}</div>
+<p style="font-size:13px;color:#9298a8;margin:20px 0 0">Caduca en ${CODE_MIN} minutos. Si no fuiste tú, ignora este correo.</p>
+</div></body></html>`;
+  if (!env.RESEND_API_KEY) {
+    if (env.DEV === '1') return; // pruebas locales: el código vuelve en la respuesta (devCodigo)
+    fail(503, 'El envío de correos aún no está configurado. Inténtalo más tarde.');
+  }
+  const r = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ from: env.MAIL_FROM || 'TikZone <no-responder@tikzone.app>', to: [to], subject, text, html }),
+  });
+  if (!r.ok) fail(502, 'No se pudo enviar el correo. Inténtalo en un minuto.');
+}
+const MAILS = {
+  registro: ['Tu código para crear tu cuenta de TikZone', 'Escribe este código en la web para confirmar tu correo y terminar de crear tu cuenta.'],
+  recuperar: ['Tu código para cambiar la contraseña de TikZone', 'Escribe este código en la web para poner una contraseña nueva.'],
+};
+async function sendCode(env, email, tipo) {
+  if (await limited(env, `mail:${email}`, 6, 3600e3)) fail(429, 'Ya te enviamos varios códigos. Revisa tu correo (y la carpeta de spam) o espera una hora.');
+  const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, '0');
+  await run(env, 'INSERT OR REPLACE INTO codigos (email, tipo, hash, expira, intentos) VALUES (?, ?, ?, ?, 0)',
+    email, tipo, await sha(`${tipo}:${email}:${code}`), now() + CODE_MIN * 60e3);
+  await sendMail(env, email, MAILS[tipo][0], code, MAILS[tipo][1]);
+  return env.DEV === '1' && !env.RESEND_API_KEY ? { devCodigo: code } : {};
+}
+async function useCode(env, email, tipo, code) {
+  const c = await one(env, 'SELECT * FROM codigos WHERE email = ? AND tipo = ?', email, tipo);
+  if (!c || c.expira < now()) fail(400, 'El código ha caducado o no existe. Pide uno nuevo.');
+  if (c.intentos >= 5) fail(429, 'Demasiados intentos con este código. Pide uno nuevo.');
+  const clean = String(code || '').replace(/\D/g, '');
+  if (!sameStr(await sha(`${tipo}:${email}:${clean}`), c.hash)) {
+    await run(env, 'UPDATE codigos SET intentos = intentos + 1 WHERE email = ? AND tipo = ?', email, tipo);
+    fail(400, 'Código incorrecto.');
+  }
+  await run(env, 'DELETE FROM codigos WHERE email = ? AND tipo = ?', email, tipo);
+}
+
+// ---------- PayPal ----------
+const ppBase = (env) => env.PAYPAL_API_BASE || (env.PAYPAL_ENV === 'live' ? 'https://api-m.paypal.com' : 'https://api-m.sandbox.paypal.com');
+let ppToken = { v: '', exp: 0 };
+async function paypal(env, pathname, { method = 'GET', body } = {}) {
+  if (!env.PAYPAL_CLIENT_ID || !env.PAYPAL_SECRET) fail(503, 'PayPal aún no está configurado en el servidor.');
+  if (now() > ppToken.exp) {
+    const r = await fetch(`${ppBase(env)}/v1/oauth2/token`, {
+      method: 'POST',
+      headers: { authorization: `Basic ${btoa(`${env.PAYPAL_CLIENT_ID}:${env.PAYPAL_SECRET}`)}`, 'content-type': 'application/x-www-form-urlencoded' },
+      body: 'grant_type=client_credentials',
+    });
+    if (!r.ok) fail(502, 'No se pudo conectar con PayPal.');
+    const j = await r.json();
+    ppToken = { v: j.access_token, exp: now() + (Number(j.expires_in) - 60) * 1000 };
+  }
+  const r = await fetch(`${ppBase(env)}${pathname}`, {
+    method,
+    headers: { authorization: `Bearer ${ppToken.v}`, 'content-type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  let data = null;
+  try { data = JSON.parse(await r.text()); } catch { /* vacío */ }
+  return { ok: r.ok, status: r.status, data };
+}
+
+// Lee la suscripción en PayPal y actualiza el VIP de su dueño. Devuelve el usuario actualizado o null.
+async function syncSubscription(env, subId, expectUid) {
+  subId = String(subId || '');
+  if (!/^I-[A-Z0-9]{6,40}$/.test(subId)) fail(400, 'Suscripción no válida.');
+  const r = await paypal(env, `/v1/billing/subscriptions/${subId}`);
+  if (!r.ok || !r.data) fail(404, 'PayPal no encuentra esa suscripción.');
+  const s = r.data;
+  if (env.PAYPAL_PLAN_ID && s.plan_id !== env.PAYPAL_PLAN_ID) fail(400, 'La suscripción no es de TikZone VIP.');
+  const owner = (await one(env, 'SELECT uid FROM subs WHERE id = ?', subId))?.uid || null;
+  const uid = s.custom_id || owner;
+  if (expectUid && uid !== expectUid) fail(403, 'Esa suscripción pertenece a otra cuenta.');
+  if (owner && owner !== uid) fail(403, 'Esa suscripción pertenece a otra cuenta.');
+  const u = await byId(env, uid);
+  if (!u) return null;
+  await run(env, 'INSERT OR IGNORE INTO subs (id, uid) VALUES (?, ?)', subId, u.id);
+  const next = Date.parse(s.billing_info?.next_billing_time || '') || 0;
+  const last = Date.parse(s.billing_info?.last_payment?.time || '') || 0;
+  const st = String(s.status || '');
+  let hasta = Number(u.vip_hasta) || 0;
+  let src = u.vip_src || null;
+  if (st === 'ACTIVE') {
+    // pagado hasta el próximo cobro (+ margen); si PayPal aún no da la fecha, un mes desde el último pago
+    hasta = Math.max(hasta, next ? next + GRACE_MS : (last || now()) + 31 * 864e5);
+    src = 'paypal';
+  } else if ((st === 'SUSPENDED' || st === 'EXPIRED') && src === 'paypal') {
+    hasta = Math.min(hasta, now());
+  }
+  // CANCELLED: el VIP sigue hasta el final de lo ya pagado
+  await run(env, 'UPDATE usuarios SET vip_hasta = ?, vip_src = ?, sub_id = ?, sub_estado = ? WHERE id = ?', hasta, src, subId, st, u.id);
+  return byId(env, u.id);
+}
+
+async function verifyWebhook(env, request, raw) {
+  if (!env.PAYPAL_WEBHOOK_ID) return false;
+  const h = (k) => request.headers.get(k);
+  let event;
+  try { event = JSON.parse(raw); } catch { return false; }
+  const r = await paypal(env, '/v1/notifications/verify-webhook-signature', {
+    method: 'POST',
+    body: {
+      auth_algo: h('paypal-auth-algo'), cert_url: h('paypal-cert-url'), transmission_id: h('paypal-transmission-id'),
+      transmission_sig: h('paypal-transmission-sig'), transmission_time: h('paypal-transmission-time'),
+      webhook_id: env.PAYPAL_WEBHOOK_ID, webhook_event: event,
+    },
+  });
+  return r.ok && r.data?.verification_status === 'SUCCESS';
+}
+
+// ---------- Google ----------
+const origin = (env, request) => String(env.PUBLIC_URL || new URL(request.url).origin).replace(/\/+$/, '');
+const googleOn = (env) => !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
+const SID_RE = /^[A-Za-z0-9_-]{32,64}$/;
+
+// Página sencilla para terminar el inicio con Google desde la app
+function page(title, text, ok = true) {
+  const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} · TikZone</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0d12;color:#e8eaf0;font:15px/1.55 Inter,Segoe UI,system-ui,sans-serif}
+.c{max-width:420px;margin:24px;padding:32px;border:1px solid rgba(255,255,255,.08);border-radius:12px;background:#151821;text-align:center}
+.i{width:44px;height:44px;margin:0 auto 14px;border-radius:50%;display:grid;place-items:center;background:${ok ? 'rgba(52,211,153,.12);color:#34d399' : 'rgba(251,113,133,.12);color:#fb7185'}}
+h1{font-size:20px;margin:0 0 8px;color:#fff}p{margin:0;color:#9298a8}</style></head><body><div class="c">
+<div class="i"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">${ok ? '<path d="M20 6 9 17l-5-5"/>' : '<path d="M18 6 6 18M6 6l12 12"/>'}</svg></div>
+<h1>${title}</h1><p>${text}</p></div></body></html>`;
+  return new Response(html, { status: ok ? 200 : 400, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', ...SEC_HEADERS, 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'" } });
+}
+
+async function googleStart(env, request, url) {
+  if (!googleOn(env)) return page('Google no está activado', 'El inicio con Google aún no está configurado. Usa tu correo y contraseña.', false);
+  const sid = url.searchParams.get('sid') || '';
+  if (sid && !SID_RE.test(sid)) return page('Enlace no válido', 'Vuelve a la app y pulsa otra vez «Continuar con Google».', false);
+  const nonce = randomId(16);
+  const t = Math.floor(now() / 1000);
+  const state = await sign(env, { aud: 'g-state', sid: sid || null, n: nonce, iat: t, exp: t + 600 });
+  const q = new URLSearchParams({
+    client_id: env.GOOGLE_CLIENT_ID, redirect_uri: `${origin(env, request)}/api/google/vuelta`, response_type: 'code',
+    scope: 'openid email', state, prompt: 'select_account',
+  });
+  return new Response(null, {
+    status: 302,
+    headers: {
+      location: `https://accounts.google.com/o/oauth2/v2/auth?${q}`,
+      // el navegador que empezó es el único que puede terminar (evita que te metan en la cuenta de otro)
+      'set-cookie': `tz_g=${nonce}; Path=/api/google; Max-Age=600; HttpOnly; Secure; SameSite=Lax`,
+      'cache-control': 'no-store',
+    },
+  });
+}
+
+async function googleBack(env, request, url) {
+  const st = await verify(env, url.searchParams.get('state'), 'g-state');
+  const cookie = /(?:^|;\s*)tz_g=([A-Za-z0-9_-]+)/.exec(request.headers.get('cookie') || '')?.[1];
+  if (!st || !cookie || !sameStr(cookie, st.n)) return page('El enlace ha caducado', 'Vuelve a pulsar «Continuar con Google».', false);
+  if (url.searchParams.get('error')) return page('Inicio cancelado', 'No se completó el inicio con Google. Puedes cerrar esta pestaña.', false);
+  const r = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      code: url.searchParams.get('code') || '', client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET,
+      redirect_uri: `${origin(env, request)}/api/google/vuelta`, grant_type: 'authorization_code',
+    }),
+  });
+  const j = await r.json().catch(() => ({}));
+  // el id_token llega directamente de Google por HTTPS con nuestro secreto: basta con revisar sus datos
+  let g = null;
+  try { g = parseB64u(String(j.id_token || '').split('.')[1]); } catch { /* sin token */ }
+  const okIss = g && (g.iss === 'https://accounts.google.com' || g.iss === 'accounts.google.com');
+  if (!r.ok || !g || !okIss || g.aud !== env.GOOGLE_CLIENT_ID || !(g.exp * 1000 > now()) || !g.sub) {
+    return page('No se pudo entrar con Google', 'Inténtalo de nuevo en un momento.', false);
+  }
+  const email = cleanEmail(g.email);
+  if (!g.email_verified || !EMAIL_RE.test(email)) return page('Correo sin verificar', 'Tu cuenta de Google no tiene un correo verificado.', false);
+
+  let u = await one(env, 'SELECT * FROM usuarios WHERE google = ?', String(g.sub));
+  if (!u) {
+    u = await byEmail(env, email);
+    if (u) {
+      // mismo correo ya registrado: Google demuestra que es suyo, así que se enlaza (y queda confirmado)
+      await run(env, 'UPDATE usuarios SET google = ?, verificado = 1 WHERE id = ?', String(g.sub), u.id);
+    } else {
+      await run(env, 'INSERT INTO usuarios (id, email, hash, google, verificado, creado) VALUES (?, ?, NULL, ?, 1, ?)', crypto.randomUUID(), email, String(g.sub), now());
+    }
+    u = await byEmail(env, email);
+  }
+  const clear = { 'set-cookie': 'tz_g=; Path=/api/google; Max-Age=0; HttpOnly; Secure; SameSite=Lax' };
+  if (st.sid) {
+    await run(env, 'INSERT OR REPLACE INTO enlaces (sid, uid, expira) VALUES (?, ?, ?)', st.sid, u.id, now() + 10 * 60e3);
+    const res = isPro(u)
+      ? page('Listo', 'Ya puedes cerrar esta pestaña y volver a la app de TikZone.')
+      : page('Tu cuenta aún no tiene VIP', `Entraste como ${email}. Activa el VIP en la web de TikZone y vuelve a la app.`, false);
+    res.headers.append('set-cookie', clear['set-cookie']);
+    return res;
+  }
+  return new Response(null, { status: 302, headers: { location: `${origin(env, request)}/cuenta.html#google=${await webToken(env, u)}`, 'cache-control': 'no-store', ...clear } });
+}
+
+// ---------- rutas ----------
+async function auth(env, request) {
+  const m = /^Bearer (.+)$/.exec(request.headers.get('authorization') || '');
+  const d = m && (await verify(env, m[1], 'web'));
+  const u = d && (await byId(env, d.uid));
+  if (!u) fail(401, 'Tu sesión ha caducado. Vuelve a entrar.');
+  return u;
+}
+
+const routes = {
+  'GET /api/salud': (env) => ({ ok: true, paypal: !!(env.PAYPAL_CLIENT_ID && env.PAYPAL_SECRET && env.PAYPAL_PLAN_ID), google: googleOn(env), correo: !!env.RESEND_API_KEY, env: env.PAYPAL_ENV === 'live' ? 'live' : 'sandbox' }),
+  // Solo datos públicos: el Client ID de PayPal es público por diseño; los secretos nunca salen
+  'GET /api/config': (env) => ({ paypalClientId: env.PAYPAL_CLIENT_ID || '', paypalPlanId: env.PAYPAL_PLAN_ID || '', paypalEnv: env.PAYPAL_ENV === 'live' ? 'live' : 'sandbox', price: PRICE, google: googleOn(env) }),
+
+  'POST /api/registro': async (env, { body, ip }) => {
+    if (await limited(env, `reg:${ip}`, 8, 10 * 60e3)) fail(429, 'Demasiados registros desde esta conexión. Prueba más tarde.');
+    const email = cleanEmail(body.email);
+    if (!EMAIL_RE.test(email)) fail(400, 'Introduce un correo válido.');
+    const pw = checkNewPassword(body.password);
+    const u = await byEmail(env, email);
+    if (u?.verificado) fail(409, u.hash ? 'Ya hay una cuenta con ese correo. Inicia sesión.' : 'Ese correo ya tiene cuenta con Google. Entra con «Continuar con Google».');
+    // sin confirmar: se puede volver a registrar (el correo solo se confirma con el código)
+    if (u) await run(env, 'UPDATE usuarios SET hash = ? WHERE id = ?', await hashPassword(pw), u.id);
+    else await run(env, 'INSERT INTO usuarios (id, email, hash, verificado, creado) VALUES (?, ?, ?, 0, ?)', crypto.randomUUID(), email, await hashPassword(pw), now());
+    return { pendiente: true, email, ...(await sendCode(env, email, 'registro')) };
+  },
+
+  'POST /api/verificar': async (env, { body, ip }) => {
+    if (await limited(env, `ver:${ip}`, 20, 10 * 60e3)) fail(429, 'Demasiados intentos. Prueba más tarde.');
+    const email = cleanEmail(body.email);
+    const u = await byEmail(env, email);
+    if (!u) fail(400, 'El código ha caducado o no existe. Pide uno nuevo.');
+    await useCode(env, email, 'registro', body.codigo);
+    await run(env, 'UPDATE usuarios SET verificado = 1 WHERE id = ?', u.id);
+    const v = await byId(env, u.id);
+    return { token: await webToken(env, v), cuenta: status(v) };
+  },
+
+  // Reenvía el código de registro o manda uno para cambiar la contraseña. Nunca dice si el correo existe.
+  'POST /api/codigo-correo': async (env, { body, ip }) => {
+    if (await limited(env, `cc:${ip}`, 10, 10 * 60e3)) fail(429, 'Demasiados intentos. Prueba más tarde.');
+    const email = cleanEmail(body.email);
+    if (!EMAIL_RE.test(email)) fail(400, 'Introduce un correo válido.');
+    const tipo = body.tipo === 'recuperar' ? 'recuperar' : 'registro';
+    const u = await byEmail(env, email);
+    let extra = {};
+    if (u && (tipo === 'recuperar' || !u.verificado)) extra = await sendCode(env, email, tipo);
+    return { ok: true, ...extra };
+  },
+
+  'POST /api/restablecer': async (env, { body, ip }) => {
+    if (await limited(env, `rst:${ip}`, 20, 10 * 60e3)) fail(429, 'Demasiados intentos. Prueba más tarde.');
+    const email = cleanEmail(body.email);
+    const pw = checkNewPassword(body.password);
+    const u = await byEmail(env, email);
+    if (!u) fail(400, 'El código ha caducado o no existe. Pide uno nuevo.');
+    await useCode(env, email, 'recuperar', body.codigo);
+    await run(env, 'UPDATE usuarios SET hash = ?, verificado = 1 WHERE id = ?', await hashPassword(pw), u.id);
+    const v = await byId(env, u.id);
+    return { token: await webToken(env, v), cuenta: status(v) };
+  },
+
+  // La web y la app entran por aquí. Con app:true devuelve la licencia (solo con VIP activo).
+  'POST /api/entrar': async (env, { body, ip }) => {
+    if (await limited(env, `login:${ip}`, 12, 60e3)) fail(429, 'Demasiados intentos. Espera un minuto.');
+    const email = cleanEmail(body.email);
+    const u = await byEmail(env, email);
+    const ok = await checkPassword(body.password, u?.hash);
+    if (u && !u.hash && u.google) fail(401, 'Esta cuenta se creó con Google. Entra con «Continuar con Google».');
+    if (!u || !ok) fail(401, 'Correo o contraseña incorrectos.');
+    if (!u.verificado) {
+      const extra = await sendCode(env, email, 'registro').catch(() => ({}));
+      fail(403, 'Confirma tu correo: te enviamos un código de 6 dígitos.', { verificar: true, ...extra });
+    }
+    if (body.app) {
+      if (!isPro(u)) noVip();
+      return { licencia: await appLicense(env, u), cuenta: status(u) };
+    }
+    return { token: await webToken(env, u), cuenta: status(u) };
+  },
+
+  // La app renueva su licencia con la que aún vale (sin guardar la contraseña)
+  'POST /api/renovar': async (env, { body, ip }) => {
+    if (await limited(env, `renew:${ip}`, 30, 60e3)) fail(429, 'Demasiados intentos.');
+    const d = await verify(env, body.licencia, 'app');
+    const u = d && (await byId(env, d.uid));
+    if (!u) fail(401, 'Licencia no válida. Vuelve a iniciar sesión.');
+    if (!isPro(u)) fail(402, 'Tu VIP ha terminado. Renuévalo en la web de TikZone.');
+    return { licencia: await appLicense(env, u), cuenta: status(u) };
+  },
+
+  // La app pregunta aquí (cada 2 s) si el usuario ya terminó de entrar con Google en el navegador
+  'POST /api/google/app': async (env, { body, ip }) => {
+    if (await limited(env, `gapp:${ip}`, 120, 60e3)) fail(429, 'Demasiados intentos.');
+    const sid = String(body.sid || '');
+    if (!SID_RE.test(sid)) fail(400, 'Petición no válida.');
+    const e = await one(env, 'SELECT * FROM enlaces WHERE sid = ? AND expira > ?', sid, now());
+    if (!e) return { esperando: true };
+    await run(env, 'DELETE FROM enlaces WHERE sid = ? OR expira < ?', sid, now());
+    const u = await byId(env, e.uid);
+    if (!u) fail(401, 'No se encontró la cuenta.');
+    if (!isPro(u)) fail(402, `Tu cuenta (${u.email}) no tiene VIP activo. Actívalo en la web de TikZone y vuelve a entrar.`);
+    return { licencia: await appLicense(env, u), cuenta: status(u) };
+  },
+
+  'GET /api/yo': async (env, { request }) => ({ cuenta: status(await auth(env, request)) }),
+
+  'POST /api/paypal/activar': async (env, { request, body }) => {
+    const u = await auth(env, request);
+    const v = await syncSubscription(env, body.subscriptionID, u.id);
+    return { cuenta: status(v || u) };
+  },
+
+  'POST /api/paypal/webhook': async (env, { request, raw }) => {
+    if (!(await verifyWebhook(env, request, raw))) fail(400, 'Firma no válida.');
+    const ev = JSON.parse(raw);
+    const r = ev.resource || {};
+    const subId = String(ev.event_type || '').startsWith('BILLING.SUBSCRIPTION') ? r.id : r.billing_agreement_id;
+    if (subId) await syncSubscription(env, subId).catch(() => null);
+    return { ok: true };
+  },
+};
+
+const SEC_HEADERS = {
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'strict-origin-when-cross-origin',
+  'x-frame-options': 'DENY',
+};
+const json = (code, obj) => new Response(JSON.stringify(obj), { status: code, headers: { ...SEC_HEADERS, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
+
+export async function handle(request, env) {
+  const url = new URL(request.url);
+  const ip = request.headers.get('cf-connecting-ip') || 'local';
+  try {
+    await ensureSchema(env);
+    if (request.method === 'GET' && url.pathname === '/api/google/inicio') return await googleStart(env, request, url);
+    if (request.method === 'GET' && url.pathname === '/api/google/vuelta') return await googleBack(env, request, url);
+    const fn = routes[`${request.method} ${url.pathname}`];
+    if (!fn) return json(404, { error: 'No existe.' });
+    const raw = request.method === 'POST' ? await request.text() : '';
+    if (raw.length > 64e3) return json(413, { error: 'Demasiado grande.' });
+    let body = {};
+    if (raw) { try { body = JSON.parse(raw); } catch { fail(400, 'JSON no válido.'); } }
+    if (typeof body !== 'object' || !body) body = {};
+    return json(200, await fn(env, { request, body, raw, ip }));
+  } catch (e) {
+    if (e instanceof HttpError) return json(e.code, { error: e.message, ...(e.extra || {}) });
+    console.error(url.pathname, e);
+    return json(500, { error: 'Error del servidor. Inténtalo de nuevo.' });
+  }
+}

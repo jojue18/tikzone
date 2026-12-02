@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Mi cuenta · TikZone</title>
+<meta name="description" content="Crea tu cuenta de TikZone, activa el VIP y descarga la app." />
+<meta name="theme-color" content="#0b0d12" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Cpath d='M24 2 43 13v22L24 46 5 35V13z' fill='%238B5CF6'/%3E%3Cpath d='M15 16h18l-12 16h12' fill='none' stroke='%23fff' stroke-width='4.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" />
+<link rel="stylesheet" href="estilos.css?v=4" />
+<link rel="stylesheet" href="cuenta.css?v=1" />
+</head>
+<body class="acc">
+<canvas id="fondo" aria-hidden="true"></canvas>
+
+<header class="nav">
+  <div class="wrap nav-in">
+    <a href="./" class="brand" aria-label="TikZone">
+      <svg viewBox="0 0 48 48" width="26" height="26" aria-hidden="true"><path d="M24 2 43 13v22L24 46 5 35V13z" fill="currentColor"/><path d="M15 16h18l-12 16h12" fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span>TikZone</span>
+    </a>
+    <div class="nav-cta" style="margin-left:auto">
+      <a class="btn ghost sm" href="./">Volver a la web</a>
+    </div>
+  </div>
+</header>
+
+<main class="wrap acc-main">
+  <!-- Entrar / crear -->
+  <section class="card acc-card" data-view="auth" hidden>
+    <div class="tabs" role="tablist">
+      <button type="button" data-go="crear">Crear cuenta</button>
+      <button type="button" data-go="entrar">Entrar</button>
+    </div>
+    <h1 class="acc-h" id="auth-h">Crea tu cuenta</h1>
+    <p class="muted small" id="auth-sub">Con tu correo o con Google. Después activas el VIP.</p>
+
+    <button type="button" class="btn google lg full" id="google" hidden>
+      <svg viewBox="0 0 48 48" width="18" height="18" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>
+      Continuar con Google
+    </button>
+    <div class="or" id="or" hidden><span>o con tu correo</span></div>
+
+    <form id="form-auth" novalidate>
+      <label>Correo<input type="email" name="email" autocomplete="email" required placeholder="tu@correo.com" /></label>
+      <label>Contraseña<input type="password" name="password" autocomplete="new-password" required placeholder="Mínimo 8 caracteres" /></label>
+      <button class="btn primary lg full" type="submit" id="btn-auth">Crear cuenta</button>
+      <p class="form-msg" id="msg-auth" role="alert"></p>
+    </form>
+    <button type="button" class="link" data-go="recuperar" id="olvide" hidden>Olvidé mi contraseña</button>
+  </section>
+
+  <!-- Código del correo (registro) -->
+  <section class="card acc-card" data-view="verificar" hidden>
+    <span class="idx mono">Confirma tu correo</span>
+    <h1 class="acc-h">Revisa tu correo</h1>
+    <p class="muted small">Te enviamos un código de 6 dígitos a <b class="white" id="ver-email"></b>. Caduca en 15 minutos.</p>
+    <form id="form-ver" novalidate>
+      <input class="code-in" type="text" name="codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000000" aria-label="Código de 6 dígitos" />
+      <button class="btn primary lg full" type="submit">Confirmar</button>
+      <p class="form-msg" id="msg-ver" role="alert"></p>
+    </form>
+    <div class="row-links">
+      <button type="button" class="link" id="reenviar">Enviar otro código</button>
+      <button type="button" class="link" data-go="crear">Usar otro correo</button>
+    </div>
+    <p class="fine">Si no aparece, mira en spam o promociones.</p>
+  </section>
+
+  <!-- Olvidé mi contraseña -->
+  <section class="card acc-card" data-view="recuperar" hidden>
+    <span class="idx mono">Contraseña</span>
+    <h1 class="acc-h">Cambia tu contraseña</h1>
+    <form id="form-rec" novalidate>
+      <p class="muted small" id="rec-sub">Escribe tu correo y te enviamos un código.</p>
+      <label>Correo<input type="email" name="email" autocomplete="email" required placeholder="tu@correo.com" /></label>
+      <div id="rec-paso2" hidden>
+        <label>Código del correo<input class="code-in sm" type="text" name="codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000000" /></label>
+        <label>Contraseña nueva<input type="password" name="password" autocomplete="new-password" placeholder="Mínimo 8 caracteres" /></label>
+      </div>
+      <button class="btn primary lg full" type="submit" id="btn-rec">Enviar código</button>
+      <p class="form-msg" id="msg-rec" role="alert"></p>
+    </form>
+    <button type="button" class="link" data-go="entrar">Volver a entrar</button>
+  </section>
+
+  <!-- Panel de la cuenta -->
+  <section class="card acc-card wide" data-view="panel" hidden>
+    <div class="acc-head">
+      <div><div class="muted small">Sesión iniciada</div><div class="acc-email" id="acc-email"></div></div>
+      <button type="button" class="btn ghost sm" id="salir">Salir</button>
+    </div>
+    <div class="status" id="acc-status"></div>
+
+    <div id="pagar" hidden>
+      <div class="pay-grid">
+        <div>
+          <h3>Activa TikZone VIP</h3>
+          <div class="amount sm"><b>8</b><span>USD / mes</span></div>
+          <ul class="checks">
+            <li>Todos los juegos, también los que vienen</li>
+            <li>Overlays, alertas y voz del chat</li>
+            <li>Cancela cuando quieras</li>
+          </ul>
+        </div>
+        <div>
+          <p class="muted small">Paga con PayPal o con tarjeta. El VIP se activa solo en unos segundos.</p>
+          <div id="paypal-buttons"></div>
+          <p class="form-msg" id="msg-pago" role="alert"></p>
+        </div>
+      </div>
+    </div>
+
+    <div id="listo" hidden>
+      <h3>Todo listo</h3>
+      <ol class="next">
+        <li>Descarga TikZone para Windows e instálalo.</li>
+        <li>Entra en la app con esta misma cuenta<span id="como-entrar"></span>.</li>
+        <li>Escribe tu usuario de TikTok y abre un juego.</li>
+      </ol>
+      <a class="btn primary lg full" data-descarga href="#">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M3 5.5 10.5 4.4v7.2H3zM11.5 4.3 21 3v8.6h-9.5zM3 12.6h7.5v7.1L3 18.6zM11.5 12.6H21V21l-9.5-1.3z"/></svg>
+        Descargar para Windows
+      </a>
+      <a class="btn ghost sm full mt" id="gestionar" href="https://www.paypal.com/myaccount/autopay/" target="_blank" rel="noopener" hidden>Gestionar o cancelar en PayPal</a>
+      <p class="fine">Al instalar, si Windows muestra «Windows protegió tu PC», pulsa «Más información» y luego «Ejecutar de todas formas».</p>
+    </div>
+  </section>
+
+  <section class="card acc-card" data-view="cargando">
+    <div class="skel"></div><div class="skel short"></div>
+  </section>
+</main>
+
+<div class="toast" id="toast" role="status"></div>
+<script src="app.js?v=4"></script>
+<script src="cuenta.js?v=1"></script>
+</body>
+</html>

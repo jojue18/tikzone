@@ -1,0 +1,253 @@
+// Cuenta de TikZone en la web: crear cuenta (código de 6 dígitos al correo), entrar, Google, cambiar la
+// contraseña y activar el VIP con PayPal. La API está en el mismo sitio (/api, nube/api.js).
+// Necesita app.js antes ($, $$, toast, CONFIG).
+const KEY = 'tz-web-token';
+const store = {
+  get: () => { try { return localStorage.getItem(KEY) || ''; } catch { return ''; } },
+  set: (v) => { try { v ? localStorage.setItem(KEY, v) : localStorage.removeItem(KEY); } catch { /* sin almacenamiento */ } },
+};
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const fmtDate = (ms) => new Date(ms).toLocaleDateString('es', { day: 'numeric', month: 'long', year: 'numeric' });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function api(route, body) {
+  const token = store.get();
+  let r;
+  try {
+    r = await fetch(route, {
+      method: body ? 'POST' : 'GET',
+      headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    throw new Error('No hay conexión con el servidor. Inténtalo de nuevo.');
+  }
+  const j = await r.json().catch(() => ({}));
+  if (j.devCodigo) toast(`Modo pruebas: tu código es ${j.devCodigo}`); // solo en local (npm run nube)
+  if (r.status === 401 && token && route === '/api/yo') { store.set(''); }
+  if (!r.ok) throw Object.assign(new Error(j.error || 'Algo salió mal. Inténtalo de nuevo.'), { status: r.status, data: j });
+  return j;
+}
+
+// ---------- vistas ----------
+let cfg = {};
+let account = null;
+let pending = ''; // correo esperando el código
+function show(view) {
+  $$('[data-view]').forEach((el) => { el.hidden = el.dataset.view !== view; });
+}
+function go(where) {
+  $$('.form-msg').forEach((m) => { m.textContent = ''; m.className = 'form-msg'; });
+  if (where === 'crear' || where === 'entrar') {
+    const reg = where === 'crear';
+    $$('[data-go]', $('.tabs')).forEach((b) => b.classList.toggle('on', b.dataset.go === where));
+    $('#auth-h').textContent = reg ? 'Crea tu cuenta' : 'Entra en tu cuenta';
+    $('#auth-sub').textContent = reg ? 'Con tu correo o con Google. Después activas el VIP.' : 'Con la cuenta que creaste en TikZone.';
+    $('#btn-auth').textContent = reg ? 'Crear cuenta' : 'Entrar';
+    const pw = $('#form-auth').password;
+    pw.autocomplete = reg ? 'new-password' : 'current-password';
+    pw.placeholder = reg ? 'Mínimo 8 caracteres' : 'Tu contraseña';
+    $('#olvide').hidden = reg;
+    $('#google').hidden = $('#or').hidden = !cfg.google;
+    show('auth');
+  } else if (where === 'verificar') {
+    $('#ver-email').textContent = pending;
+    show('verificar');
+    setTimeout(() => $('#form-ver').codigo.focus(), 50);
+  } else if (where === 'recuperar') {
+    $('#rec-paso2').hidden = true;
+    $('#btn-rec').textContent = 'Enviar código';
+    $('#rec-sub').textContent = 'Escribe tu correo y te enviamos un código.';
+    const em = $('#form-auth').email.value.trim();
+    if (em) $('#form-rec').email.value = em;
+    show('recuperar');
+  } else {
+    show('panel');
+  }
+  history.replaceState(null, '', where === 'panel' ? location.pathname : `#${where}`);
+}
+$$('[data-go]').forEach((b) => b.addEventListener('click', () => go(b.dataset.go)));
+
+const busy = async (btn, fn) => {
+  btn.disabled = true;
+  try { await fn(); } finally { btn.disabled = false; }
+};
+function signedIn(j, msg) {
+  store.set(j.token);
+  render(j.cuenta);
+  if (msg) toast(msg);
+}
+
+// ---------- crear / entrar ----------
+$('#form-auth').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const msg = $('#msg-auth');
+  const reg = $('#btn-auth').textContent === 'Crear cuenta';
+  const email = f.email.value.trim().toLowerCase();
+  const password = f.password.value;
+  msg.textContent = '';
+  if (!EMAIL_RE.test(email)) { msg.textContent = 'Introduce un correo válido.'; return; }
+  if (reg && password.length < 8) { msg.textContent = 'La contraseña debe tener al menos 8 caracteres.'; return; }
+  if (!password) { msg.textContent = 'Escribe tu contraseña.'; return; }
+  busy($('#btn-auth'), async () => {
+    try {
+      if (reg) {
+        await api('/api/registro', { email, password });
+        pending = email;
+        go('verificar');
+      } else {
+        signedIn(await api('/api/entrar', { email, password }), 'Sesión iniciada');
+      }
+      f.password.value = '';
+    } catch (err) {
+      if (err.data?.verificar) { pending = email; go('verificar'); return; }
+      msg.textContent = err.message;
+    }
+  });
+});
+
+$('#google').addEventListener('click', () => { location.href = '/api/google/inicio'; });
+
+// ---------- código del correo ----------
+const ver = $('#form-ver');
+ver.codigo.addEventListener('input', () => {
+  ver.codigo.value = ver.codigo.value.replace(/\D/g, '').slice(0, 6);
+  if (ver.codigo.value.length === 6) ver.requestSubmit();
+});
+ver.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const msg = $('#msg-ver');
+  const codigo = ver.codigo.value;
+  if (codigo.length !== 6) { msg.textContent = 'El código tiene 6 dígitos.'; return; }
+  busy(ver.querySelector('button[type=submit]'), async () => {
+    try {
+      signedIn(await api('/api/verificar', { email: pending, codigo }), 'Cuenta creada');
+      ver.reset();
+    } catch (err) {
+      msg.textContent = err.message;
+      ver.codigo.select();
+    }
+  });
+});
+$('#reenviar').addEventListener('click', (e) => busy(e.target, async () => {
+  const msg = $('#msg-ver');
+  try {
+    await api('/api/codigo-correo', { email: pending, tipo: 'registro' });
+    msg.className = 'form-msg ok';
+    msg.textContent = 'Te enviamos otro código.';
+  } catch (err) { msg.className = 'form-msg'; msg.textContent = err.message; }
+}));
+
+// ---------- olvidé mi contraseña ----------
+$('#form-rec').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const msg = $('#msg-rec');
+  const email = f.email.value.trim().toLowerCase();
+  msg.className = 'form-msg';
+  msg.textContent = '';
+  if (!EMAIL_RE.test(email)) { msg.textContent = 'Introduce un correo válido.'; return; }
+  const step2 = !$('#rec-paso2').hidden;
+  busy($('#btn-rec'), async () => {
+    try {
+      if (!step2) {
+        await api('/api/codigo-correo', { email, tipo: 'recuperar' });
+        $('#rec-paso2').hidden = false;
+        $('#btn-rec').textContent = 'Cambiar contraseña';
+        $('#rec-sub').textContent = 'Si ese correo tiene cuenta, te llegó un código. Escríbelo con tu contraseña nueva.';
+        f.codigo.focus();
+      } else {
+        if (f.password.value.length < 8) { msg.textContent = 'La contraseña debe tener al menos 8 caracteres.'; return; }
+        signedIn(await api('/api/restablecer', { email, codigo: f.codigo.value.replace(/\D/g, ''), password: f.password.value }), 'Contraseña cambiada');
+        f.reset();
+      }
+    } catch (err) { msg.textContent = err.message; }
+  });
+});
+
+$('#salir').addEventListener('click', () => { store.set(''); account = null; go('entrar'); });
+
+// ---------- panel ----------
+function render(cuenta) {
+  account = cuenta;
+  if (!cuenta) return go('entrar');
+  $('#acc-email').textContent = cuenta.email;
+  const st = $('#acc-status');
+  st.className = `status${cuenta.pro ? ' pro' : ''}`;
+  if (cuenta.pro) {
+    const via = cuenta.source === 'paypal'
+      ? (cuenta.subscription?.state === 'CANCELLED' ? 'cancelado, sin más cobros' : 'se renueva cada mes con PayPal')
+      : 'regalado por TikZone';
+    st.textContent = `VIP activo hasta el ${fmtDate(cuenta.until)} (${via}).`;
+  } else {
+    st.textContent = cuenta.until ? `Tu VIP terminó el ${fmtDate(cuenta.until)}. Renuévalo para volver a jugar.` : 'Tu cuenta está lista. Activa el VIP para poder entrar en la app.';
+  }
+  $('#pagar').hidden = cuenta.pro;
+  $('#listo').hidden = !cuenta.pro;
+  $('#gestionar').hidden = cuenta.source !== 'paypal';
+  $('#como-entrar').textContent = cuenta.google && !cuenta.password ? ' (botón «Continuar con Google»)' : '';
+  go('panel');
+  if (!cuenta.pro) loadPayPal();
+}
+
+// ---------- PayPal ----------
+let ppState = 'idle';
+function loadPayPal() {
+  if (ppState !== 'idle') return;
+  const box = $('#paypal-buttons');
+  if (!cfg.paypalClientId || !cfg.paypalPlanId) {
+    box.innerHTML = '<div class="pp-off">El pago con PayPal se activará muy pronto. Si necesitas el VIP ya, escríbenos en Discord.</div>';
+    return;
+  }
+  ppState = 'loading';
+  const s = document.createElement('script');
+  s.src = `https://www.paypal.com/sdk/js?client-id=${encodeURIComponent(cfg.paypalClientId)}&vault=true&intent=subscription&currency=USD&locale=es_ES`;
+  s.onload = () => {
+    ppState = 'ready';
+    window.paypal.Buttons({
+      style: { shape: 'rect', color: 'gold', layout: 'vertical', label: 'subscribe', height: 48 },
+      createSubscription: (data, actions) => actions.subscription.create({
+        plan_id: cfg.paypalPlanId,
+        custom_id: account.id, // así el servidor sabe de qué cuenta es el pago
+        application_context: { brand_name: 'TikZone', shipping_preference: 'NO_SHIPPING', user_action: 'SUBSCRIBE_NOW' },
+      }),
+      onApprove: (data) => confirmPayment(data.subscriptionID),
+      onError: () => { $('#msg-pago').textContent = 'PayPal no pudo completar el pago. Inténtalo de nuevo.'; },
+      onCancel: () => toast('Pago cancelado'),
+    }).render('#paypal-buttons');
+  };
+  s.onerror = () => { ppState = 'idle'; box.innerHTML = '<div class="pp-off">No se pudo cargar PayPal. Revisa tu conexión o desactiva el bloqueador de anuncios.</div>'; };
+  document.head.appendChild(s);
+}
+
+// PayPal tarda unos segundos en marcar la suscripción como activa: se reintenta y, si no, el aviso
+// de PayPal (webhook) la activa en cuanto llegue.
+async function confirmPayment(id) {
+  const msg = $('#msg-pago');
+  msg.className = 'form-msg ok';
+  msg.textContent = 'Confirmando tu pago con PayPal…';
+  for (let i = 0; i < 8; i++) {
+    try {
+      const j = await api('/api/paypal/activar', { subscriptionID: id });
+      if (j.cuenta.pro) { msg.textContent = ''; render(j.cuenta); toast('VIP activado'); return; }
+    } catch (err) {
+      if (err.status && err.status !== 404 && err.status < 500) { msg.className = 'form-msg'; msg.textContent = err.message; return; }
+    }
+    await sleep(3000);
+  }
+  msg.textContent = `Pago recibido (${id}). La activación puede tardar unos minutos: recarga esta página en un rato. Si no se activa, escríbenos en Discord con ese número.`;
+}
+
+// ---------- arranque ----------
+(async () => {
+  // vuelta de Google: #google=<token>
+  const m = /^#google=([\w.-]+)$/.exec(location.hash);
+  if (m) { store.set(m[1]); history.replaceState(null, '', location.pathname); }
+  try { cfg = await api('/api/config'); } catch { cfg = {}; }
+  const hash = location.hash.slice(1);
+  if (store.get()) {
+    try { render((await api('/api/yo')).cuenta); if (m) toast('Sesión iniciada con Google'); return; } catch { store.set(''); }
+  }
+  go(['crear', 'entrar', 'recuperar'].includes(hash) ? hash : 'entrar');
+})();

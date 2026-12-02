@@ -1,0 +1,31 @@
+/* Página de cuenta (cuenta.html): crear cuenta, código del correo, Google, PayPal. */
+[hidden] { display: none !important; }
+.acc-main { max-width: 460px; padding: 48px 0 80px; display: grid; gap: 16px; }
+.acc-main:has(.wide:not([hidden])) { max-width: 760px; }
+.acc-card { padding: 28px; }
+.acc-h { font-size: 26px; margin: 10px 0 6px; }
+.white { color: #fff; font-weight: 600; word-break: break-all; }
+.acc-card .tabs { margin-bottom: 18px; }
+.acc-card form { margin-top: 18px; }
+.btn.google { margin-top: 20px; background: #fff; color: #1f1f1f; border-color: #dadce0; }
+.btn.google:hover { background: #f2f2f2; }
+.or { display: flex; align-items: center; gap: 12px; margin: 20px 0 0; color: var(--dim); font-size: 12px; }
+.or::before, .or::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+.or + form { margin-top: 14px; }
+.link { display: inline-block; margin-top: 12px; padding: 0; border: 0; background: none; color: var(--muted); font: 500 13px inherit; font-family: inherit; cursor: pointer; }
+.link:hover { color: #fff; }
+.row-links { display: flex; justify-content: space-between; gap: 12px; }
+.code-in { height: 56px; text-align: center; font: 700 26px 'JetBrains Mono', ui-monospace, Consolas, monospace; letter-spacing: 10px; margin: 0 0 14px; }
+.code-in.sm { height: 48px; font-size: 20px; letter-spacing: 8px; margin-top: 6px; }
+.pay-grid { display: grid; grid-template-columns: 1fr 1.1fr; gap: 28px; align-items: start; }
+.pay-grid h3 { font-size: 18px; }
+.amount.sm b { font-size: 44px; }
+.amount.sm span { padding-bottom: 4px; }
+.pay-grid .checks { margin-top: 14px; }
+#listo h3 { font-size: 18px; }
+.mt { margin-top: 10px; }
+.skel { height: 18px; border-radius: 6px; background: linear-gradient(90deg, rgba(255,255,255,.04), rgba(255,255,255,.08), rgba(255,255,255,.04)); background-size: 200% 100%; animation: skel 1.2s linear infinite; }
+.skel.short { width: 60%; margin-top: 12px; }
+@keyframes skel { to { background-position: -200% 0; } }
+@media (max-width: 680px) { .pay-grid { grid-template-columns: 1fr; gap: 16px; } }
+@media (prefers-reduced-motion: reduce) { .skel { animation: none; } }
