@@ -4,7 +4,7 @@
 //
 // Cuentas:
 //   - Registro con correo + contraseña → código de 6 dígitos al correo (Resend) → cuenta confirmada.
-//   - Entrar con Google (OAuth). En la app: la app abre el navegador con un «sid» aleatorio y pregunta a
+//   - Entrar con Google o Discord (OAuth). En la app: la app abre el navegador con un «sid» aleatorio y pregunta a
 //     /api/google/app hasta que el usuario termina en Google.
 //   - Olvidé mi contraseña: código al correo y contraseña nueva.
 // VIP:
@@ -128,6 +128,9 @@ async function ensureSchema(env) {
   if (schemaReady) return;
   if (!env.DB) fail(503, 'Falta la base de datos (enlace D1 llamado DB).');
   await env.DB.batch(SCHEMA.map((s) => env.DB.prepare(s)));
+  // columna añadida después (inicio con Discord); ALTER falla si ya existe
+  try { await env.DB.prepare('ALTER TABLE usuarios ADD COLUMN discord TEXT').run(); } catch { /* ya existe */ }
+  await env.DB.prepare('CREATE UNIQUE INDEX IF NOT EXISTS usuarios_discord ON usuarios (discord)').run();
   schemaReady = true;
 }
 const byEmail = (env, email) => one(env, 'SELECT * FROM usuarios WHERE email = ?', email);
@@ -152,6 +155,7 @@ const status = (u) => ({
   id: u.id, // va en custom_id de la suscripción de PayPal
   email: u.email,
   google: !!u.google,
+  discord: !!u.discord,
   password: !!u.hash,
   pro: isPro(u),
   until: Number(u.vip_hasta) || null,
@@ -324,12 +328,59 @@ async function verifyWebhook(env, request, raw) {
   return r.ok && r.data?.verification_status === 'SUCCESS';
 }
 
-// ---------- Google ----------
+// ---------- Google y Discord (OAuth) ----------
 const origin = (env, request) => String(env.PUBLIC_URL || new URL(request.url).origin).replace(/\/+$/, '');
 const googleOn = (env) => !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
+const discordOn = (env) => !!(env.DISCORD_CLIENT_ID && env.DISCORD_CLIENT_SECRET);
 const SID_RE = /^[A-Za-z0-9_-]{32,64}$/;
 
-// Página sencilla para terminar el inicio con Google desde la app
+// Cada proveedor devuelve { id, email, verified } a partir del código que manda de vuelta.
+const PROVIDERS = {
+  google: {
+    name: 'Google',
+    on: googleOn,
+    auth: (env, redirect, state) => `https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({
+      client_id: env.GOOGLE_CLIENT_ID, redirect_uri: redirect, response_type: 'code', scope: 'openid email', state, prompt: 'select_account',
+    })}`,
+    async profile(env, code, redirect) {
+      const r = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ code, client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET, redirect_uri: redirect, grant_type: 'authorization_code' }),
+      });
+      const j = await r.json().catch(() => ({}));
+      // el id_token llega directamente de Google por HTTPS con nuestro secreto: basta con revisar sus datos
+      let g = null;
+      try { g = parseB64u(String(j.id_token || '').split('.')[1]); } catch { /* sin token */ }
+      const okIss = g && (g.iss === 'https://accounts.google.com' || g.iss === 'accounts.google.com');
+      if (!r.ok || !g || !okIss || g.aud !== env.GOOGLE_CLIENT_ID || !(g.exp * 1000 > now()) || !g.sub) return null;
+      return { id: String(g.sub), email: g.email, verified: !!g.email_verified };
+    },
+  },
+  discord: {
+    name: 'Discord',
+    on: discordOn,
+    auth: (env, redirect, state) => `https://discord.com/oauth2/authorize?${new URLSearchParams({
+      client_id: env.DISCORD_CLIENT_ID, redirect_uri: redirect, response_type: 'code', scope: 'identify email', state, prompt: 'none',
+    })}`,
+    async profile(env, code, redirect) {
+      const r = await fetch('https://discord.com/api/oauth2/token', {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ code, client_id: env.DISCORD_CLIENT_ID, client_secret: env.DISCORD_CLIENT_SECRET, redirect_uri: redirect, grant_type: 'authorization_code' }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.access_token) return null;
+      const me = await fetch('https://discord.com/api/users/@me', { headers: { authorization: `Bearer ${j.access_token}` } });
+      const d = await me.json().catch(() => ({}));
+      if (!me.ok || !d.id) return null;
+      return { id: String(d.id), email: d.email, verified: d.verified === true };
+    },
+  },
+};
+const otherLogin = (u) => (u.discord ? 'Discord' : u.google ? 'Google' : '');
+
+// Página sencilla para terminar el inicio desde la app
 function page(title, text, ok = true) {
   const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} · TikZone</title>
 <style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0d12;color:#e8eaf0;font:15px/1.55 Inter,Segoe UI,system-ui,sans-serif}
@@ -341,73 +392,63 @@ h1{font-size:20px;margin:0 0 8px;color:#fff}p{margin:0;color:#9298a8}</style></h
   return new Response(html, { status: ok ? 200 : 400, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', ...SEC_HEADERS, 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'" } });
 }
 
-async function googleStart(env, request, url) {
-  if (!googleOn(env)) return page('Google no está activado', 'El inicio con Google aún no está configurado. Usa tu correo y contraseña.', false);
+const cookieName = (prov) => `tz_${prov[0]}`; // tz_g (Google), tz_d (Discord)
+
+async function oauthStart(env, request, url, prov) {
+  const P = PROVIDERS[prov];
+  if (!P.on(env)) return page(`${P.name} no está activado`, `El inicio con ${P.name} aún no está configurado.`, false);
   const sid = url.searchParams.get('sid') || '';
-  if (sid && !SID_RE.test(sid)) return page('Enlace no válido', 'Vuelve a la app y pulsa otra vez «Continuar con Google».', false);
+  if (sid && !SID_RE.test(sid)) return page('Enlace no válido', `Vuelve a la app y pulsa otra vez «Continuar con ${P.name}».`, false);
   const nonce = randomId(16);
   const t = Math.floor(now() / 1000);
-  const state = await sign(env, { aud: 'g-state', sid: sid || null, n: nonce, iat: t, exp: t + 600 });
-  const q = new URLSearchParams({
-    client_id: env.GOOGLE_CLIENT_ID, redirect_uri: `${origin(env, request)}/api/google/vuelta`, response_type: 'code',
-    scope: 'openid email', state, prompt: 'select_account',
-  });
+  const state = await sign(env, { aud: `${prov[0]}-state`, sid: sid || null, n: nonce, iat: t, exp: t + 600 });
   return new Response(null, {
     status: 302,
     headers: {
-      location: `https://accounts.google.com/o/oauth2/v2/auth?${q}`,
+      location: P.auth(env, `${origin(env, request)}/api/${prov}/vuelta`, state),
       // el navegador que empezó es el único que puede terminar (evita que te metan en la cuenta de otro)
-      'set-cookie': `tz_g=${nonce}; Path=/api/google; Max-Age=600; HttpOnly; Secure; SameSite=Lax`,
+      'set-cookie': `${cookieName(prov)}=${nonce}; Path=/api/${prov}; Max-Age=600; HttpOnly; Secure; SameSite=Lax`,
       'cache-control': 'no-store',
     },
   });
 }
 
-async function googleBack(env, request, url) {
-  const st = await verify(env, url.searchParams.get('state'), 'g-state');
-  const cookie = /(?:^|;\s*)tz_g=([A-Za-z0-9_-]+)/.exec(request.headers.get('cookie') || '')?.[1];
-  if (!st || !cookie || !sameStr(cookie, st.n)) return page('El enlace ha caducado', 'Vuelve a pulsar «Continuar con Google».', false);
-  if (url.searchParams.get('error')) return page('Inicio cancelado', 'No se completó el inicio con Google. Puedes cerrar esta pestaña.', false);
-  const r = await fetch('https://oauth2.googleapis.com/token', {
-    method: 'POST',
-    headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      code: url.searchParams.get('code') || '', client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET,
-      redirect_uri: `${origin(env, request)}/api/google/vuelta`, grant_type: 'authorization_code',
-    }),
-  });
-  const j = await r.json().catch(() => ({}));
-  // el id_token llega directamente de Google por HTTPS con nuestro secreto: basta con revisar sus datos
-  let g = null;
-  try { g = parseB64u(String(j.id_token || '').split('.')[1]); } catch { /* sin token */ }
-  const okIss = g && (g.iss === 'https://accounts.google.com' || g.iss === 'accounts.google.com');
-  if (!r.ok || !g || !okIss || g.aud !== env.GOOGLE_CLIENT_ID || !(g.exp * 1000 > now()) || !g.sub) {
-    return page('No se pudo entrar con Google', 'Inténtalo de nuevo en un momento.', false);
-  }
+async function oauthBack(env, request, url, prov) {
+  const P = PROVIDERS[prov];
+  const st = await verify(env, url.searchParams.get('state'), `${prov[0]}-state`);
+  const cookie = new RegExp(`(?:^|;\\s*)${cookieName(prov)}=([A-Za-z0-9_-]+)`).exec(request.headers.get('cookie') || '')?.[1];
+  if (!st || !cookie || !sameStr(cookie, st.n)) return page('El enlace ha caducado', `Vuelve a pulsar «Continuar con ${P.name}».`, false);
+  if (url.searchParams.get('error')) return page('Inicio cancelado', `No se completó el inicio con ${P.name}. Puedes cerrar esta pestaña.`, false);
+  const g = await P.profile(env, url.searchParams.get('code') || '', `${origin(env, request)}/api/${prov}/vuelta`);
+  if (!g) return page(`No se pudo entrar con ${P.name}`, 'Inténtalo de nuevo en un momento.', false);
   const email = cleanEmail(g.email);
-  if (!g.email_verified || !EMAIL_RE.test(email)) return page('Correo sin verificar', 'Tu cuenta de Google no tiene un correo verificado.', false);
+  if (!g.verified || !EMAIL_RE.test(email)) {
+    return page('Correo sin verificar', prov === 'discord'
+      ? 'Tu cuenta de Discord no tiene el correo verificado. Verifícalo en Discord (Ajustes de usuario, Mi cuenta) y vuelve a intentarlo.'
+      : `Tu cuenta de ${P.name} no tiene un correo verificado.`, false);
+  }
 
-  let u = await one(env, 'SELECT * FROM usuarios WHERE google = ?', String(g.sub));
+  let u = await one(env, `SELECT * FROM usuarios WHERE ${prov} = ?`, g.id);
   if (!u) {
     u = await byEmail(env, email);
     if (u) {
-      // mismo correo ya registrado: Google demuestra que es suyo, así que se enlaza (y queda confirmado)
-      await run(env, 'UPDATE usuarios SET google = ?, verificado = 1 WHERE id = ?', String(g.sub), u.id);
+      // mismo correo ya registrado: el proveedor demuestra que es suyo, así que se enlaza (y queda confirmado)
+      await run(env, `UPDATE usuarios SET ${prov} = ?, verificado = 1 WHERE id = ?`, g.id, u.id);
     } else {
-      await run(env, 'INSERT INTO usuarios (id, email, hash, google, verificado, creado) VALUES (?, ?, NULL, ?, 1, ?)', crypto.randomUUID(), email, String(g.sub), now());
+      await run(env, `INSERT INTO usuarios (id, email, hash, ${prov}, verificado, creado) VALUES (?, ?, NULL, ?, 1, ?)`, crypto.randomUUID(), email, g.id, now());
     }
     u = await byEmail(env, email);
   }
-  const clear = { 'set-cookie': 'tz_g=; Path=/api/google; Max-Age=0; HttpOnly; Secure; SameSite=Lax' };
+  const clear = `${cookieName(prov)}=; Path=/api/${prov}; Max-Age=0; HttpOnly; Secure; SameSite=Lax`;
   if (st.sid) {
     await run(env, 'INSERT OR REPLACE INTO enlaces (sid, uid, expira) VALUES (?, ?, ?)', st.sid, u.id, now() + 10 * 60e3);
     const res = isPro(u)
       ? page('Listo', 'Ya puedes cerrar esta pestaña y volver a la app de TikZone.')
       : page('Tu cuenta aún no tiene VIP', `Entraste como ${email}. Activa el VIP en la web de TikZone y vuelve a la app.`, false);
-    res.headers.append('set-cookie', clear['set-cookie']);
+    res.headers.append('set-cookie', clear);
     return res;
   }
-  return new Response(null, { status: 302, headers: { location: `${origin(env, request)}/cuenta.html#google=${await webToken(env, u)}`, 'cache-control': 'no-store', ...clear } });
+  return new Response(null, { status: 302, headers: { location: `${origin(env, request)}/cuenta.html#sesion=${await webToken(env, u)}`, 'cache-control': 'no-store', 'set-cookie': clear } });
 }
 
 // ---------- rutas ----------
@@ -420,9 +461,9 @@ async function auth(env, request) {
 }
 
 const routes = {
-  'GET /api/salud': async (env) => ({ ok: true, llave: await keys(env).then(() => 'ok', (e) => (/Falta/.test(e.message) ? 'falta' : /no es la de/.test(e.message) ? 'otra' : 'mal copiada')), paypal: !!(env.PAYPAL_CLIENT_ID && env.PAYPAL_SECRET && await planOrEmpty(env)), google: googleOn(env), correo: mailOn(env), env: env.PAYPAL_ENV === 'live' ? 'live' : 'sandbox' }),
+  'GET /api/salud': async (env) => ({ ok: true, llave: await keys(env).then(() => 'ok', (e) => (/Falta/.test(e.message) ? 'falta' : /no es la de/.test(e.message) ? 'otra' : 'mal copiada')), paypal: !!(env.PAYPAL_CLIENT_ID && env.PAYPAL_SECRET && await planOrEmpty(env)), google: googleOn(env), discord: discordOn(env), correo: mailOn(env), env: env.PAYPAL_ENV === 'live' ? 'live' : 'sandbox' }),
   // Solo datos públicos: el Client ID de PayPal es público por diseño; los secretos nunca salen
-  'GET /api/config': async (env) => ({ paypalClientId: env.PAYPAL_CLIENT_ID || '', paypalPlanId: await planOrEmpty(env), paypalEnv: env.PAYPAL_ENV === 'live' ? 'live' : 'sandbox', price: PRICE, google: googleOn(env) }),
+  'GET /api/config': async (env) => ({ paypalClientId: env.PAYPAL_CLIENT_ID || '', paypalPlanId: await planOrEmpty(env), paypalEnv: env.PAYPAL_ENV === 'live' ? 'live' : 'sandbox', price: PRICE, google: googleOn(env), discord: discordOn(env), registro: mailOn(env) }),
 
   'POST /api/registro': async (env, { body, ip }) => {
     if (await limited(env, `reg:${ip}`, 8, 10 * 60e3)) fail(429, 'Demasiados registros desde esta conexión. Prueba más tarde.');
@@ -430,7 +471,7 @@ const routes = {
     if (!EMAIL_RE.test(email)) fail(400, 'Introduce un correo válido.');
     const pw = checkNewPassword(body.password);
     const u = await byEmail(env, email);
-    if (u?.verificado) fail(409, u.hash ? 'Ya hay una cuenta con ese correo. Inicia sesión.' : 'Ese correo ya tiene cuenta con Google. Entra con «Continuar con Google».');
+    if (u?.verificado) fail(409, u.hash ? 'Ya hay una cuenta con ese correo. Inicia sesión.' : `Ese correo ya tiene cuenta con ${otherLogin(u)}. Entra con «Continuar con ${otherLogin(u)}».`);
     // sin confirmar: se puede volver a registrar (el correo solo se confirma con el código)
     if (u) await run(env, 'UPDATE usuarios SET hash = ? WHERE id = ?', await hashPassword(pw), u.id);
     else await run(env, 'INSERT INTO usuarios (id, email, hash, verificado, creado) VALUES (?, ?, ?, 0, ?)', crypto.randomUUID(), email, await hashPassword(pw), now());
@@ -478,7 +519,7 @@ const routes = {
     const email = cleanEmail(body.email);
     const u = await byEmail(env, email);
     const ok = await checkPassword(body.password, u?.hash);
-    if (u && !u.hash && u.google) fail(401, 'Esta cuenta se creó con Google. Entra con «Continuar con Google».');
+    if (u && !u.hash && otherLogin(u)) fail(401, `Esta cuenta se creó con ${otherLogin(u)}. Entra con «Continuar con ${otherLogin(u)}».`);
     if (!u || !ok) fail(401, 'Correo o contraseña incorrectos.');
     if (!u.verificado) {
       const extra = await sendCode(env, email, 'registro').catch(() => ({}));
@@ -501,7 +542,7 @@ const routes = {
     return { licencia: await appLicense(env, u), cuenta: status(u) };
   },
 
-  // La app pregunta aquí (cada 2 s) si el usuario ya terminó de entrar con Google en el navegador
+  // La app pregunta aquí (cada 2 s) si el usuario ya terminó de entrar con Google o Discord en el navegador
   'POST /api/google/app': async (env, { body, ip }) => {
     if (await limited(env, `gapp:${ip}`, 120, 60e3)) fail(429, 'Demasiados intentos.');
     const sid = String(body.sid || '');
@@ -545,8 +586,8 @@ export async function handle(request, env) {
   const ip = request.headers.get('cf-connecting-ip') || 'local';
   try {
     await ensureSchema(env);
-    if (request.method === 'GET' && url.pathname === '/api/google/inicio') return await googleStart(env, request, url);
-    if (request.method === 'GET' && url.pathname === '/api/google/vuelta') return await googleBack(env, request, url);
+    const om = request.method === 'GET' && /^\/api\/(google|discord)\/(inicio|vuelta)$/.exec(url.pathname);
+    if (om) return await (om[2] === 'inicio' ? oauthStart : oauthBack)(env, request, url, om[1]);
     const fn = routes[`${request.method} ${url.pathname}`];
     if (!fn) return json(404, { error: 'No existe.' });
     const raw = request.method === 'POST' ? await request.text() : '';

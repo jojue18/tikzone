@@ -41,14 +41,22 @@ function go(where) {
   if (where === 'crear' || where === 'entrar') {
     const reg = where === 'crear';
     $$('[data-go]', $('.tabs')).forEach((b) => b.classList.toggle('on', b.dataset.go === where));
+    // sin correo configurado no se pueden mandar códigos: las cuentas nuevas se crean con Discord/Google
+    const social = !!(cfg.discord || cfg.google);
+    const noForm = reg && cfg.registro === false && social;
+    const via = [cfg.discord && 'Discord', cfg.google && 'Google', !noForm && 'tu correo'].filter(Boolean);
     $('#auth-h').textContent = reg ? 'Crea tu cuenta' : 'Entra en tu cuenta';
-    $('#auth-sub').textContent = reg ? 'Con tu correo o con Google. Después activas el VIP.' : 'Con la cuenta que creaste en TikZone.';
+    $('#auth-sub').textContent = reg ? `Con ${via.join(' o ')}. Después activas el VIP.` : 'Con la cuenta que creaste en TikZone.';
     $('#btn-auth').textContent = reg ? 'Crear cuenta' : 'Entrar';
     const pw = $('#form-auth').password;
     pw.autocomplete = reg ? 'new-password' : 'current-password';
     pw.placeholder = reg ? 'Mínimo 8 caracteres' : 'Tu contraseña';
-    $('#olvide').hidden = reg;
-    $('#google').hidden = $('#or').hidden = !cfg.google;
+    $('#olvide').hidden = reg || cfg.registro === false; // recuperar también necesita correo
+    $('#discord').hidden = !cfg.discord;
+    $('#google').hidden = !cfg.google;
+    $('#form-auth').hidden = noForm;
+    $('#solo-social').hidden = !noForm;
+    $('#or').hidden = !social || noForm;
     show('auth');
   } else if (where === 'verificar') {
     $('#ver-email').textContent = pending;
@@ -108,6 +116,7 @@ $('#form-auth').addEventListener('submit', (e) => {
 });
 
 $('#google').addEventListener('click', () => { location.href = '/api/google/inicio'; });
+$('#discord').addEventListener('click', () => { location.href = '/api/discord/inicio'; });
 
 // ---------- código del correo ----------
 const ver = $('#form-ver');
@@ -186,7 +195,8 @@ function render(cuenta) {
   $('#pagar').hidden = cuenta.pro;
   $('#listo').hidden = !cuenta.pro;
   $('#gestionar').hidden = cuenta.source !== 'paypal';
-  $('#como-entrar').textContent = cuenta.google && !cuenta.password ? ' (botón «Continuar con Google»)' : '';
+  const prov = cuenta.discord ? 'Discord' : cuenta.google ? 'Google' : '';
+  $('#como-entrar').textContent = prov && !cuenta.password ? ` (botón «Continuar con ${prov}»)` : '';
   go('panel');
   if (!cuenta.pro) loadPayPal();
 }
@@ -241,13 +251,13 @@ async function confirmPayment(id) {
 
 // ---------- arranque ----------
 (async () => {
-  // vuelta de Google: #google=<token>
-  const m = /^#google=([\w.-]+)$/.exec(location.hash);
+  // vuelta de Discord o Google: #sesion=<token> (#google= en versiones anteriores)
+  const m = /^#(?:sesion|google)=([\w.-]+)$/.exec(location.hash);
   if (m) { store.set(m[1]); history.replaceState(null, '', location.pathname); }
   try { cfg = await api('/api/config'); } catch { cfg = {}; }
   const hash = location.hash.slice(1);
   if (store.get()) {
-    try { render((await api('/api/yo')).cuenta); if (m) toast('Sesión iniciada con Google'); return; } catch { store.set(''); }
+    try { render((await api('/api/yo')).cuenta); if (m) toast('Sesión iniciada'); return; } catch { store.set(''); }
   }
   go(['crear', 'entrar', 'recuperar'].includes(hash) ? hash : 'entrar');
 })();
