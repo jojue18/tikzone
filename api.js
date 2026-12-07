@@ -515,7 +515,8 @@ async function admin(env, request) {
   if (!u.verificado || !adminList(env).includes(u.email)) fail(404, 'No existe.');
   return u;
 }
-const adminRow = (u) => ({ ...status(u), creado: Number(u.creado) || null });
+const adminRow = (u) => ({ ...status(u), creado: Number(u.creado) || null, registrado: !!u.verificado });
+const ADMIN_PAGE = 100;
 const DAY = 864e5;
 
 async function bindDevice(env, u, rawDeviceId) {
@@ -656,16 +657,32 @@ const routes = {
     return { cuenta: status(u), ...(u.verificado && adminList(env).includes(u.email) ? { admin: true } : {}) };
   },
 
-  // Lista de VIP activos (o búsqueda por correo) y últimos movimientos del panel
+  // Lista del panel: ver=vip (VIP activos), todos (cuentas registradas, las más nuevas primero) o novip
+  // (registradas sin VIP); q busca cualquier correo. De 100 en 100 con p (página). Más los totales y el historial.
   'GET /api/admin/vips': async (env, { request, url }) => {
     const a = await admin(env, request);
     const q = cleanEmail(url.searchParams.get('q')).replace(/[%_\\]/g, '');
+    const ver = ['todos', 'novip'].includes(url.searchParams.get('ver')) ? url.searchParams.get('ver') : 'vip';
+    const p = Math.min(1000, Math.max(0, Math.floor(Number(url.searchParams.get('p')) || 0)));
+    const t = now();
+    const page = (sql, ...args) => env.DB.prepare(`${sql} LIMIT ${ADMIN_PAGE + 1} OFFSET ${p * ADMIN_PAGE}`).bind(...args).all();
     const rows = q
-      ? await env.DB.prepare("SELECT * FROM usuarios WHERE email LIKE ? ORDER BY vip_hasta DESC LIMIT 50").bind(`%${q}%`).all()
-      : await env.DB.prepare('SELECT * FROM usuarios WHERE vip_hasta > ? ORDER BY vip_hasta ASC LIMIT 500').bind(now()).all();
+      ? await page('SELECT * FROM usuarios WHERE email LIKE ? ORDER BY vip_hasta DESC, creado DESC', `%${q}%`)
+      : ver === 'todos'
+        ? await page('SELECT * FROM usuarios WHERE verificado = 1 ORDER BY creado DESC')
+        : ver === 'novip'
+          ? await page('SELECT * FROM usuarios WHERE verificado = 1 AND vip_hasta <= ? ORDER BY creado DESC', t)
+          : await page('SELECT * FROM usuarios WHERE vip_hasta > ? ORDER BY vip_hasta ASC', t);
+    const list = rows.results || [];
     const hist = await env.DB.prepare('SELECT email, dias, hasta, admin, nota, t FROM regalos ORDER BY id DESC LIMIT 30').all();
-    const tot = await one(env, 'SELECT COUNT(*) AS n, SUM(CASE WHEN vip_src = ? THEN 1 ELSE 0 END) AS pp FROM usuarios WHERE vip_hasta > ?', 'paypal', now());
-    return { yo: a.email, usuarios: (rows.results || []).map(adminRow), historial: hist.results || [], activos: Number(tot?.n) || 0, paypal: Number(tot?.pp) || 0 };
+    const tot = await one(env, 'SELECT COUNT(*) AS n, SUM(CASE WHEN vip_src = ? THEN 1 ELSE 0 END) AS pp FROM usuarios WHERE vip_hasta > ?', 'paypal', t);
+    const reg = await one(env, 'SELECT COUNT(*) AS n, SUM(CASE WHEN creado > ? THEN 1 ELSE 0 END) AS sem FROM usuarios WHERE verificado = 1', t - 7 * DAY);
+    return {
+      yo: a.email, ver, p, mas: list.length > ADMIN_PAGE,
+      usuarios: list.slice(0, ADMIN_PAGE).map(adminRow), historial: hist.results || [],
+      activos: Number(tot?.n) || 0, paypal: Number(tot?.pp) || 0,
+      registrados: Number(reg?.n) || 0, nuevosSemana: Number(reg?.sem) || 0,
+    };
   },
 
   // Regala días de VIP a un correo. Si aún no tiene cuenta, se crea vacía: al entrar con Discord, Google o

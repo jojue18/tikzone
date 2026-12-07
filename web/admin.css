@@ -35,7 +35,9 @@ textarea { display: block; width: 100%; padding: 10px 12px; border-radius: 8px; 
 @keyframes sk { to { background-position: -200% 0; } }
 @media (prefers-reduced-motion: reduce) { .skel { animation: none; } }
 #panel { display: grid; gap: 16px; }
-.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+.seg.seg3 { grid-template-columns: repeat(3, 1fr); margin: 0; }
+.btn.mas { margin-top: 12px; width: 100%; }
 .stat { padding: 16px 18px; display: grid; gap: 4px; }
 .stat b { font-size: 28px; color: #fff; font-variant-numeric: tabular-nums; }
 .small { font-size: 12px; }
@@ -51,7 +53,8 @@ textarea { display: block; width: 100%; padding: 10px 12px; border-radius: 8px; 
 
 @media (max-width: 620px) {
   .adm-tag { display: none; }
-  .stats { grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+  .stats { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .seg.seg3 { grid-template-columns: 1fr; }
   .stat { padding: 12px; }
   .stat b { font-size: 22px; }
   .seg.seg4 { grid-template-columns: repeat(2, 1fr); }

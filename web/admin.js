@@ -43,10 +43,12 @@
   // ---------- lista y estadísticas ----------
   const origen = (u) => (u.source === 'paypal' ? (u.subscription?.state === 'ACTIVE' ? 'PayPal' : 'PayPal (cancelado)') : 'Regalo');
   const como = (u) => [u.discord && 'Discord', u.google && 'Google', u.password && 'correo'].filter(Boolean).join(' · ') || 'aún no ha entrado';
+  const alta = (u) => (u.registrado ? (u.creado ? `registrado el ${fmt(u.creado)}` : 'registrado') : 'sin registrar (VIP guardado)');
   function fila(u) {
     const st = u.pro ? `<span class="st ok">Hasta el ${fmt(u.until)}</span>` : `<span class="st off">${u.until ? `Terminó el ${fmt(u.until)}` : 'Sin VIP'}</span>`;
+    const tt = u.tiktok ? ` · @${esc(u.tiktok)}` : '';
     return `<div class="fila fila-u">
-      <div><div class="em">${esc(u.email)}</div><div class="sub">${u.pro ? `${origen(u)} · ` : ''}${esc(como(u))}</div></div>
+      <div><div class="em">${esc(u.email)}</div><div class="sub">${u.pro ? `${origen(u)} · ` : ''}${esc(como(u))}${tt} · ${alta(u)}</div></div>
       ${st}
       <div class="acc">
         <button type="button" class="btn ghost xs" data-mas="${esc(u.email)}">+1 mes</button>
@@ -54,22 +56,46 @@
       </div>
     </div>`;
   }
-  function pintar(d, q) {
+  const TITULO = { vip: 'VIP activos', todos: 'Todos los registrados', novip: 'Registrados sin VIP' };
+  const VACIO = { vip: 'Todavía no hay nadie con VIP.', todos: 'Todavía no se ha registrado nadie.', novip: 'Todos los registrados tienen VIP.' };
+  function pintar(d, q, sumar) {
+    $('#n-registrados').textContent = d.registrados;
+    $('#n-semana').textContent = d.nuevosSemana ? `+${d.nuevosSemana} esta semana` : '';
     $('#n-activos').textContent = d.activos;
     $('#n-paypal').textContent = d.paypal;
     $('#n-regalo').textContent = d.activos - d.paypal;
-    $('#lista-t').textContent = q ? `Resultados para «${q}»` : 'VIP activos';
-    $('#lista').innerHTML = d.usuarios.length ? d.usuarios.map(fila).join('')
-      : `<div class="vacio">${q ? 'Ningún correo coincide.' : 'Todavía no hay nadie con VIP.'}</div>`;
+    $('#lista-t').textContent = q ? `Resultados para «${q}»` : TITULO[ver];
+    $('#ver').hidden = !!q;
+    const html = d.usuarios.map(fila).join('');
+    if (sumar) $('#lista').insertAdjacentHTML('beforeend', html);
+    else $('#lista').innerHTML = html || `<div class="vacio">${q ? 'Ningún correo coincide.' : VACIO[ver]}</div>`;
+    $('#mas').hidden = !d.mas;
     $('#historial').innerHTML = d.historial.length ? d.historial.map((h) => `<div class="fila">
         <div><div class="em">${esc(h.email)}</div><div class="sub">${h.dias ? `+${durTxt(h.dias)}` : 'VIP quitado'}${h.nota ? ` · ${esc(h.nota)}` : ''} · por ${esc(h.admin)}</div></div>
         <span class="st">${fmt(h.t)}</span><span></span>
       </div>`).join('') : '<div class="vacio">Aún no has regalado ni quitado VIP.</div>';
   }
   let q = '';
-  async function cargar() {
-    pintar(await api(`/api/admin/vips${q ? `?q=${encodeURIComponent(q)}` : ''}`), q);
+  let ver = 'vip';
+  let pag = 0;
+  // sumar: «Cargar más» añade la página siguiente; si no, vuelve a la primera
+  async function cargar(sumar = false) {
+    pag = sumar ? pag + 1 : 0;
+    const qs = new URLSearchParams({ ver, p: String(pag) });
+    if (q) qs.set('q', q);
+    pintar(await api(`/api/admin/vips?${qs}`), q, sumar);
   }
+  $('#ver').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-v]');
+    if (!b || b.dataset.v === ver) return;
+    ver = b.dataset.v;
+    for (const x of $('#ver').children) { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', String(x === b)); }
+    cargar().catch((err) => toast(err.message));
+  });
+  $('#mas').addEventListener('click', async () => {
+    $('#mas').disabled = true;
+    try { await cargar(true); } catch (err) { toast(err.message); } finally { $('#mas').disabled = false; }
+  });
 
   // ---------- regalar ----------
   let dias = 30;

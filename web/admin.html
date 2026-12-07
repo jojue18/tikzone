@@ -11,7 +11,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" />
 <link rel="stylesheet" href="estilos.css?v=3" />
-<link rel="stylesheet" href="admin.css?v=3" />
+<link rel="stylesheet" href="admin.css?v=4" />
 </head>
 <body class="adm">
 <header class="nav">
@@ -39,6 +39,7 @@
 
   <div id="panel" hidden>
     <div class="stats">
+      <div class="card stat"><span class="muted small">Registrados</span><b id="n-registrados">0</b><span class="muted small" id="n-semana"></span></div>
       <div class="card stat"><span class="muted small">VIP activos</span><b id="n-activos">0</b></div>
       <div class="card stat"><span class="muted small">Pagando con PayPal</span><b id="n-paypal">0</b></div>
       <div class="card stat"><span class="muted small">Regalados u otros</span><b id="n-regalo">0</b></div>
@@ -72,7 +73,13 @@
         <div><span class="idx mono">Usuarios</span><h2 class="adm-h2" id="lista-t">VIP activos</h2></div>
         <input type="search" id="buscar" placeholder="Buscar cualquier correo" autocomplete="off" />
       </div>
+      <div class="seg seg3" role="radiogroup" id="ver" aria-label="Qué cuentas ver">
+        <button type="button" data-v="vip" role="radio" class="on" aria-checked="true">VIP activos</button>
+        <button type="button" data-v="todos" role="radio" aria-checked="false">Todos los registrados</button>
+        <button type="button" data-v="novip" role="radio" aria-checked="false">Sin VIP</button>
+      </div>
       <div class="tabla" id="lista"></div>
+      <button type="button" class="btn ghost sm full mas" id="mas" hidden>Cargar más</button>
     </section>
 
     <section class="card adm-card">
@@ -85,6 +92,6 @@
 </main>
 
 <div class="toast" id="toast" role="status"></div>
-<script src="admin.js?v=3"></script>
+<script src="admin.js?v=4"></script>
 </body>
 </html>
