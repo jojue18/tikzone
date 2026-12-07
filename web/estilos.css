@@ -19,7 +19,30 @@ h1, h2, h3, h4 { margin: 0; letter-spacing: -0.02em; color: #fff; }
 .small { font-size: 13px; }
 .wrap { width: min(1160px, 100% - 32px); margin: 0 auto; }
 .narrow { width: min(820px, 100% - 32px); }
-#fondo { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; }
+#fondo {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  background: radial-gradient(circle at center, rgb(255 255 255 / .13) 0 0.75px, transparent 1px) 0 0 / 28px 28px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #fondo::after {
+    content: '';
+    position: absolute;
+    top: -36%;
+    inset-inline: 0;
+    height: 36%;
+    background: radial-gradient(ellipse at center, rgb(var(--accent-rgb) / .14), transparent 70%);
+    animation: fondo-barrido 14s linear infinite;
+  }
+}
+@keyframes fondo-barrido {
+  0% { transform: translateY(0); opacity: 0; }
+  20%, 75% { opacity: 1; }
+  100% { transform: translateY(378%); opacity: 0; }
+}
 
 /* botones */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 40px; padding: 0 18px; border-radius: 8px; border: 1px solid transparent; font: 600 14px/1 inherit; font-family: inherit; cursor: pointer; white-space: nowrap; transition: background .15s, border-color .15s, transform .15s; }
@@ -166,7 +189,7 @@ input:focus { border-color: rgb(var(--accent-rgb) / .7); box-shadow: 0 0 0 3px r
 
 /* aparición al hacer scroll */
 .reveal { opacity: 0; transform: translateY(14px); transition: opacity .5s ease-out, transform .5s ease-out; }
-.reveal.in { opacity: 1; transform: none; }
+.reveal.in, .reveal:focus-within { opacity: 1; transform: none; }
 
 @media (max-width: 960px) {
   .hero-in, .price-grid, .game-main { grid-template-columns: 1fr; }
