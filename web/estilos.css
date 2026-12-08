@@ -242,3 +242,11 @@ input:focus { border-color: rgb(var(--accent-rgb) / .7); box-shadow: 0 0 0 3px r
 .legal-main ul { padding-left: 20px; }
 .legal-main li { margin-bottom: 6px; }
 .legal-main b { color: #fff; font-weight: 600; }
+
+/* Cambiar contraseña (Mi cuenta) */
+.clave { margin-top: 16px; border-top: 1px solid rgba(255,255,255,.08); padding-top: 12px; }
+.clave summary { cursor: pointer; font-size: 14px; color: rgba(255,255,255,.8); }
+.clave summary:hover { color: #fff; }
+.clave form { margin-top: 12px; }
+#olvide-ayuda { margin-top: 12px; }
+#olvide-ayuda .soporte { color: #a78bfa; }

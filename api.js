@@ -423,6 +423,9 @@ const PROVIDERS = {
     },
   },
 };
+// Sin servicio de correo no hay códigos: la cuenta con contraseña se usa sin confirmar el correo y, si se
+// olvida la contraseña, se abre un ticket en Discord y un admin pone una temporal (POST /api/admin/clave).
+const SUPPORT_URL = 'https://discord.gg/NsYTbGNSMX';
 const otherLogin = (u) => (u.discord ? 'Discord' : u.google ? 'Google' : '');
 
 // Página sencilla para terminar el inicio desde la app
@@ -515,7 +518,7 @@ async function admin(env, request) {
   if (!u.verificado || !adminList(env).includes(u.email)) fail(404, 'No existe.');
   return u;
 }
-const adminRow = (u) => ({ ...status(u), creado: Number(u.creado) || null, registrado: !!u.verificado });
+const adminRow = (u) => ({ ...status(u), creado: Number(u.creado) || null, registrado: !!u.verificado || !!u.hash, confirmado: !!u.verificado });
 const ADMIN_PAGE = 100;
 const DAY = 864e5;
 
@@ -529,15 +532,26 @@ async function bindDevice(env, u, rawDeviceId) {
 const routes = {
   'GET /api/salud': async (env) => ({ ok: await keys(env).then(() => true, () => false), paypal: !!(env.PAYPAL_CLIENT_ID && env.PAYPAL_SECRET && await planOrEmpty(env)), google: googleOn(env), discord: discordOn(env), correo: mailOn(env) }),
   // Solo datos públicos: el Client ID de PayPal es público por diseño; los secretos nunca salen
-  'GET /api/config': async (env) => ({ paypalClientId: env.PAYPAL_CLIENT_ID || '', paypalPlanId: await planOrEmpty(env), paypalEnv: env.PAYPAL_ENV === 'live' ? 'live' : 'sandbox', price: PRICE, google: googleOn(env), discord: discordOn(env), registro: mailOn(env) }),
+  'GET /api/config': async (env) => ({ paypalClientId: env.PAYPAL_CLIENT_ID || '', paypalPlanId: await planOrEmpty(env), paypalEnv: env.PAYPAL_ENV === 'live' ? 'live' : 'sandbox', price: PRICE, google: googleOn(env), discord: discordOn(env), registro: true, codigoCorreo: mailOn(env), soporte: SUPPORT_URL }),
 
   'POST /api/registro': async (env, { body, ip }) => {
     if (await limited(env, `reg:${ip}`, 8, 10 * 60e3)) fail(429, 'Demasiados registros desde esta conexión. Prueba más tarde.');
     const email = cleanEmail(body.email);
     if (!EMAIL_RE.test(email)) fail(400, 'Introduce un correo válido.');
     const pw = checkNewPassword(body.password);
+    if (body.password2 !== undefined && String(body.password2) !== pw) fail(400, 'Las contraseñas no coinciden.');
     const u = await byEmail(env, email);
     if (u?.verificado) fail(409, u.hash ? 'Ya hay una cuenta con ese correo. Inicia sesión.' : `Ese correo ya tiene cuenta con ${otherLogin(u)}. Entra con «Continuar con ${otherLogin(u)}».`);
+    if (!mailOn(env)) {
+      // Sin códigos por correo: la cuenta queda lista al momento (sin confirmar). Un correo que ya existe no se
+      // puede volver a registrar: ni el de otra persona ni uno con VIP regalado a la espera (eso solo lo reclama
+      // quien entra con Discord o Google con ese correo, que sí prueban que es suyo).
+      if (u?.hash) fail(409, 'Ya hay una cuenta con ese correo. Inicia sesión.');
+      if (u) fail(409, 'Ese correo tiene un VIP guardado. Entra con «Continuar con Discord» o «Continuar con Google» usando ese mismo correo.');
+      await run(env, 'INSERT INTO usuarios (id, email, hash, verificado, creado) VALUES (?, ?, ?, 0, ?)', crypto.randomUUID(), email, await hashPassword(pw), now());
+      const v = await byEmail(env, email);
+      return { token: await webToken(env, v), cuenta: status(v) };
+    }
     // sin confirmar: se puede volver a registrar (el correo solo se confirma con el código)
     if (u) await run(env, 'UPDATE usuarios SET hash = ? WHERE id = ?', await hashPassword(pw), u.id);
     else await run(env, 'INSERT INTO usuarios (id, email, hash, verificado, creado) VALUES (?, ?, ?, 0, ?)', crypto.randomUUID(), email, await hashPassword(pw), now());
@@ -587,7 +601,7 @@ const routes = {
     const ok = await checkPassword(body.password, u?.hash);
     if (u && !u.hash && otherLogin(u)) fail(401, `Esta cuenta se creó con ${otherLogin(u)}. Entra con «Continuar con ${otherLogin(u)}».`);
     if (!u || !ok) fail(401, 'Correo o contraseña incorrectos.');
-    if (!u.verificado) {
+    if (!u.verificado && mailOn(env)) {
       const extra = await sendCode(env, email, 'registro').catch(() => ({}));
       fail(403, 'Confirma tu correo: te enviamos un código de 6 dígitos.', { verificar: true, ...extra });
     }
@@ -652,6 +666,18 @@ const routes = {
     return { licencia: await appLicense(env, u), link: { tiktokUsername: u.tiktok, linkedAt: Number(u.tiktok_at) || now() } };
   },
 
+  // Cambiar la contraseña con la sesión abierta (por ejemplo, tras recibir una temporal del soporte).
+  'POST /api/cambiar-clave': async (env, { request, body, ip }) => {
+    if (await limited(env, `chg:${ip}`, 10, 10 * 60e3)) fail(429, 'Demasiados intentos. Prueba más tarde.');
+    const u = await auth(env, request);
+    if (u.hash && !(await checkPassword(body.actual, u.hash))) fail(400, 'La contraseña actual no es correcta.');
+    const pw = checkNewPassword(body.password);
+    if (String(body.password2 ?? '') !== pw) fail(400, 'Las contraseñas no coinciden.');
+    await run(env, 'UPDATE usuarios SET hash = ?, token_ver = token_ver + 1 WHERE id = ?', await hashPassword(pw), u.id);
+    const v = await byId(env, u.id);
+    return { token: await webToken(env, v), cuenta: status(v) };
+  },
+
   'GET /api/yo': async (env, { request }) => {
     const u = await auth(env, request);
     return { cuenta: status(u), ...(u.verificado && adminList(env).includes(u.email) ? { admin: true } : {}) };
@@ -669,14 +695,14 @@ const routes = {
     const rows = q
       ? await page('SELECT * FROM usuarios WHERE email LIKE ? ORDER BY vip_hasta DESC, creado DESC', `%${q}%`)
       : ver === 'todos'
-        ? await page('SELECT * FROM usuarios WHERE verificado = 1 ORDER BY creado DESC')
+        ? await page('SELECT * FROM usuarios WHERE verificado = 1 OR hash IS NOT NULL ORDER BY creado DESC')
         : ver === 'novip'
-          ? await page('SELECT * FROM usuarios WHERE verificado = 1 AND vip_hasta <= ? ORDER BY creado DESC', t)
+          ? await page('SELECT * FROM usuarios WHERE (verificado = 1 OR hash IS NOT NULL) AND vip_hasta <= ? ORDER BY creado DESC', t)
           : await page('SELECT * FROM usuarios WHERE vip_hasta > ? ORDER BY vip_hasta ASC', t);
     const list = rows.results || [];
     const hist = await env.DB.prepare('SELECT email, dias, hasta, admin, nota, t FROM regalos ORDER BY id DESC LIMIT 30').all();
     const tot = await one(env, 'SELECT COUNT(*) AS n, SUM(CASE WHEN vip_src = ? THEN 1 ELSE 0 END) AS pp FROM usuarios WHERE vip_hasta > ?', 'paypal', t);
-    const reg = await one(env, 'SELECT COUNT(*) AS n, SUM(CASE WHEN creado > ? THEN 1 ELSE 0 END) AS sem FROM usuarios WHERE verificado = 1', t - 7 * DAY);
+    const reg = await one(env, 'SELECT COUNT(*) AS n, SUM(CASE WHEN creado > ? THEN 1 ELSE 0 END) AS sem FROM usuarios WHERE verificado = 1 OR hash IS NOT NULL', t - 7 * DAY);
     return {
       yo: a.email, ver, p, mas: list.length > ADMIN_PAGE,
       usuarios: list.slice(0, ADMIN_PAGE).map(adminRow), historial: hist.results || [],
@@ -725,6 +751,20 @@ const routes = {
   },
 
   // Permite a soporte desvincular o cambiar el @tiktok de una cuenta
+  // Olvidó la contraseña (ticket en Discord): pone una temporal y cierra sus sesiones. El admin se la pasa
+  // por el ticket y la persona la cambia en «Mi cuenta». Se anota en el historial.
+  'POST /api/admin/clave': async (env, { request, body }) => {
+    const a = await admin(env, request);
+    const u = await byEmail(env, cleanEmail(body.email));
+    if (!u) fail(404, 'No hay ninguna cuenta con ese correo.');
+    const abc = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const bytes = crypto.getRandomValues(new Uint8Array(12));
+    const temporal = Array.from(bytes, (b) => abc[b % abc.length]).join('');
+    await run(env, 'UPDATE usuarios SET hash = ?, token_ver = token_ver + 1 WHERE id = ?', await hashPassword(temporal), u.id);
+    await run(env, 'INSERT INTO regalos (email, dias, hasta, admin, nota, t) VALUES (?, 0, ?, ?, ?, ?)', u.email, Number(u.vip_hasta) || 0, a.email, 'Contraseña temporal', now());
+    return { temporal, usuario: adminRow(await byId(env, u.id)) };
+  },
+
   'POST /api/admin/tiktok': async (env, { request, body }) => {
     await admin(env, request);
     const u = await byEmail(env, cleanEmail(body.email));

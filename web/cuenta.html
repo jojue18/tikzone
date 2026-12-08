@@ -10,7 +10,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500&family=Lilita+One&display=swap" />
-<link rel="stylesheet" href="estilos.css?v=8" />
+<link rel="stylesheet" href="estilos.css?v=9" />
 <link rel="stylesheet" href="cuenta.css?v=3" />
 </head>
 <body class="acc">
@@ -52,10 +52,12 @@
     <form id="form-auth" novalidate>
       <label>Correo<input type="email" name="email" autocomplete="email" required placeholder="tu@correo.com" /></label>
       <label>Contraseña<input type="password" name="password" autocomplete="new-password" required placeholder="Mínimo 8 caracteres" /></label>
+      <label id="lbl-pw2">Repite la contraseña<input type="password" name="password2" autocomplete="new-password" placeholder="La misma de arriba" /></label>
       <button class="btn primary lg full" type="submit" id="btn-auth">Crear cuenta</button>
       <p class="form-msg" id="msg-auth" role="alert"></p>
     </form>
     <button type="button" class="link" data-go="recuperar" id="olvide" hidden>Olvidé mi contraseña</button>
+    <p class="muted small" id="olvide-ayuda" hidden>Abre un ticket en <a class="soporte" href="https://discord.gg/NsYTbGNSMX" target="_blank" rel="noopener">nuestro Discord</a> con el correo de tu cuenta. Te damos una contraseña temporal y luego la cambias aquí, en «Cambiar contraseña».</p>
   </section>
 
   <!-- Código del correo (registro) -->
@@ -134,6 +136,16 @@
       <a class="btn ghost sm full mt" id="gestionar" href="https://www.paypal.com/myaccount/autopay/" target="_blank" rel="noopener" hidden>Gestionar o cancelar en PayPal</a>
       <p class="fine">Al instalar, si Windows muestra «Windows protegió tu PC», pulsa «Más información» y luego «Ejecutar de todas formas».</p>
     </div>
+    <details class="clave" id="clave">
+      <summary>Cambiar contraseña</summary>
+      <form id="form-clave" novalidate>
+        <label id="lbl-actual">Contraseña actual<input type="password" name="actual" autocomplete="current-password" /></label>
+        <label>Contraseña nueva<input type="password" name="password" autocomplete="new-password" placeholder="Mínimo 8 caracteres" /></label>
+        <label>Repite la contraseña nueva<input type="password" name="password2" autocomplete="new-password" /></label>
+        <button class="btn primary full" type="submit" id="btn-clave">Guardar contraseña</button>
+        <p class="form-msg" id="msg-clave" role="alert"></p>
+      </form>
+    </details>
     <a class="btn ghost sm full mt" id="ir-admin" href="admin.html" hidden>Panel de administración</a>
   </section>
 
@@ -144,6 +156,6 @@
 
 <div class="toast" id="toast" role="status"></div>
 <script src="app.js?v=7"></script>
-<script src="cuenta.js?v=4"></script>
+<script src="cuenta.js?v=5"></script>
 </body>
 </html>

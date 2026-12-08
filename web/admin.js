@@ -43,7 +43,9 @@
   // ---------- lista y estadísticas ----------
   const origen = (u) => (u.source === 'paypal' ? (u.subscription?.state === 'ACTIVE' ? 'PayPal' : 'PayPal (cancelado)') : 'Regalo');
   const como = (u) => [u.discord && 'Discord', u.google && 'Google', u.password && 'correo'].filter(Boolean).join(' · ') || 'aún no ha entrado';
-  const alta = (u) => (u.registrado ? (u.creado ? `registrado el ${fmt(u.creado)}` : 'registrado') : 'sin registrar (VIP guardado)');
+  const alta = (u) => (u.registrado
+    ? (u.creado ? `registrado el ${fmt(u.creado)}` : 'registrado') + (u.confirmado ? '' : ' · correo sin confirmar')
+    : 'sin registrar (VIP guardado)');
   function fila(u) {
     const st = u.pro ? `<span class="st ok">Hasta el ${fmt(u.until)}</span>` : `<span class="st off">${u.until ? `Terminó el ${fmt(u.until)}` : 'Sin VIP'}</span>`;
     const tt = u.tiktok ? ` · @${esc(u.tiktok)}` : '';
@@ -52,6 +54,7 @@
       ${st}
       <div class="acc">
         <button type="button" class="btn ghost xs" data-mas="${esc(u.email)}">+1 mes</button>
+        ${u.password ? `<button type="button" class="btn ghost xs" data-clave="${esc(u.email)}" title="Para quien olvidó su contraseña (ticket en Discord)">Contraseña temporal</button>` : ''}
         ${u.pro ? `<button type="button" class="btn ghost xs bad" data-quitar="${esc(u.email)}">Quitar</button>` : ''}
       </div>
     </div>`;
@@ -71,7 +74,7 @@
     else $('#lista').innerHTML = html || `<div class="vacio">${q ? 'Ningún correo coincide.' : VACIO[ver]}</div>`;
     $('#mas').hidden = !d.mas;
     $('#historial').innerHTML = d.historial.length ? d.historial.map((h) => `<div class="fila">
-        <div><div class="em">${esc(h.email)}</div><div class="sub">${h.dias ? `+${durTxt(h.dias)}` : 'VIP quitado'}${h.nota ? ` · ${esc(h.nota)}` : ''} · por ${esc(h.admin)}</div></div>
+        <div><div class="em">${esc(h.email)}</div><div class="sub">${h.dias ? `+${durTxt(h.dias)}` : h.nota === 'Contraseña temporal' ? '' : 'VIP quitado'}${h.nota ? `${h.dias || h.nota !== 'Contraseña temporal' ? ' · ' : ''}${esc(h.nota)}` : ''} · por ${esc(h.admin)}</div></div>
         <span class="st">${fmt(h.t)}</span><span></span>
       </div>`).join('') : '<div class="vacio">Aún no has regalado ni quitado VIP.</div>';
   }
@@ -137,10 +140,21 @@
   $('#lista').addEventListener('click', async (e) => {
     const mas = e.target.closest('[data-mas]');
     const quitar = e.target.closest('[data-quitar]');
-    if (!mas && !quitar) return;
-    const btn = mas || quitar;
+    const clave = e.target.closest('[data-clave]');
+    if (!mas && !quitar && !clave) return;
+    const btn = mas || quitar || clave;
     btn.disabled = true;
     try {
+      if (clave) {
+        const email = clave.dataset.clave;
+        if (!confirm(`¿Poner una contraseña temporal a ${email}? Se cerrarán sus sesiones abiertas. Hazlo solo si te lo pidió por un ticket en Discord y comprobaste que es su cuenta.`)) return;
+        const r = await api('/api/admin/clave', { email });
+        const texto = `Hola, tu contraseña temporal de TikZone es: ${r.temporal}
+Entra en ${WEB}/cuenta.html con ${email} y cámbiala en «Cambiar contraseña».`;
+        await navigator.clipboard?.writeText(texto).catch(() => {});
+        await cargar();
+        prompt('Contraseña temporal (el mensaje para el ticket ya está copiado):', r.temporal);
+      }
       if (mas) { await regalar(mas.dataset.mas, 30, ''); toast('Un mes más de VIP'); }
       if (quitar) {
         const email = quitar.dataset.quitar;

@@ -53,7 +53,9 @@ function go(where) {
     const pw = $('#form-auth').password;
     pw.autocomplete = reg ? 'new-password' : 'current-password';
     pw.placeholder = reg ? 'Mínimo 8 caracteres' : 'Tu contraseña';
-    $('#olvide').hidden = reg || cfg.registro === false; // recuperar también necesita correo
+    $('#olvide').hidden = reg || noForm;
+    $('#olvide-ayuda').hidden = true;
+    $('#lbl-pw2').hidden = !reg;
     $('#discord').hidden = !cfg.discord;
     $('#google').hidden = !cfg.google;
     $('#form-auth').hidden = noForm;
@@ -65,7 +67,8 @@ function go(where) {
     show('verificar');
     setTimeout(() => $('#form-ver').codigo.focus(), 50);
   } else if (where === 'recuperar') {
-    if (cfg.registro === false) return go('entrar');
+    // sin códigos por correo: se recupera con un ticket en Discord (un admin pone una contraseña temporal)
+    if (!cfg.codigoCorreo) { go('entrar'); $('#olvide-ayuda').hidden = false; return; }
     $('#rec-paso2').hidden = true;
     $('#btn-rec').textContent = 'Enviar código';
     $('#rec-sub').textContent = 'Escribe tu correo y te enviamos un código.';
@@ -102,10 +105,14 @@ $('#form-auth').addEventListener('submit', (e) => {
   if (!EMAIL_RE.test(email)) { msg.textContent = 'Introduce un correo válido.'; return; }
   if (reg && password.length < 8) { msg.textContent = 'La contraseña debe tener al menos 8 caracteres.'; return; }
   if (!password) { msg.textContent = 'Escribe tu contraseña.'; return; }
+  if (reg && password !== f.password2.value) { msg.textContent = 'Las contraseñas no coinciden.'; return; }
   busy($('#btn-auth'), async () => {
     try {
       if (reg) {
-        await api('/api/registro', { email, password });
+        const j = await api('/api/registro', { email, password, password2: f.password2.value });
+        f.password2.value = '';
+        // sin códigos por correo la cuenta queda lista al momento
+        if (j.token) { signedIn(j, 'Cuenta creada'); f.password.value = ''; return; }
         pending = email;
         go('verificar');
       } else {
@@ -181,6 +188,23 @@ $('#form-rec').addEventListener('submit', (e) => {
   });
 });
 
+// ---------- cambiar contraseña ----------
+$('#form-clave').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const msg = $('#msg-clave');
+  msg.textContent = '';
+  if (f.password.value.length < 8) { msg.textContent = 'La contraseña debe tener al menos 8 caracteres.'; return; }
+  if (f.password.value !== f.password2.value) { msg.textContent = 'Las contraseñas no coinciden.'; return; }
+  busy($('#btn-clave'), async () => {
+    try {
+      signedIn(await api('/api/cambiar-clave', { actual: f.actual.value, password: f.password.value, password2: f.password2.value }), 'Contraseña guardada');
+      f.reset();
+      $('#clave').open = false;
+    } catch (err) { msg.textContent = err.message; }
+  });
+});
+
 $('#salir').addEventListener('click', () => { store.set(''); account = null; $('#ir-admin').hidden = true; go('entrar'); });
 
 // ---------- panel ----------
@@ -202,6 +226,8 @@ function render(cuenta) {
   $('#listo').hidden = !cuenta.pro;
   $('#gestionar').hidden = cuenta.source !== 'paypal';
   const prov = cuenta.discord ? 'Discord' : cuenta.google ? 'Google' : '';
+  $('#lbl-actual').hidden = !cuenta.password;
+  $('#clave').querySelector('summary').textContent = cuenta.password ? 'Cambiar contraseña' : 'Poner una contraseña (para entrar también con tu correo)';
   $('#como-entrar').textContent = prov && !cuenta.password ? ` (botón «Continuar con ${prov}»)` : '';
   go('panel');
   if (!cuenta.pro) loadPayPal();
