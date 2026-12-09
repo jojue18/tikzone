@@ -34,6 +34,8 @@ const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS intentos (k TEXT PRIMARY KEY, n INTEGER NOT NULL, t INTEGER NOT NULL)',
   'CREATE TABLE IF NOT EXISTS ajustes (k TEXT PRIMARY KEY, v TEXT NOT NULL)',
   // historial del panel de admin (VIP regalados o quitados a mano)
+  // caracteres de voz en la nube gastados (por usuario y día, y de toda la app por mes)
+  'CREATE TABLE IF NOT EXISTS tts_uso (k TEXT PRIMARY KEY, n INTEGER NOT NULL, t INTEGER NOT NULL)',
   'CREATE TABLE IF NOT EXISTS regalos (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL, dias INTEGER NOT NULL, hasta INTEGER NOT NULL, admin TEXT NOT NULL, nota TEXT, t INTEGER NOT NULL)',
 ];
 
@@ -529,7 +531,73 @@ async function bindDevice(env, u, rawDeviceId) {
   return { ...u, device_id: did };
 }
 
+// ---------- voz en la nube (Azure Speech) ----------
+// La app no lleva ninguna clave: pide la voz aquí con su licencia y el servidor llama a Azure con los secretos
+// AZURE_SPEECH_KEY y AZURE_SPEECH_REGION. Límites para que el coste no se dispare: TTS_DIA_MAX caracteres por
+// usuario y día y TTS_MES_MAX por mes para toda la app (por defecto, por debajo del nivel gratis de Azure).
+const ttsOn = (env) => !!(env.AZURE_SPEECH_KEY && /^[a-z0-9]{3,30}$/.test(String(env.AZURE_SPEECH_REGION || '')));
+const ttsHost = (env) => `https://${env.AZURE_SPEECH_REGION}.tts.speech.microsoft.com`;
+const TTS_VOICE_RE = /^[a-z]{2,3}-[A-Z]{2,4}(?:-[A-Za-z]+)?-[A-Za-z0-9]+Neural$/;
+const xml = (s) => String(s).replace(/[<>&'"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' }[c]));
+let voiceCache = null; // { t, list } en la memoria del Worker
+async function azureVoices(env) {
+  if (voiceCache && now() - voiceCache.t < 6 * 3600e3) return voiceCache.list;
+  const saved = await one(env, "SELECT v FROM ajustes WHERE k = 'tts_voces'");
+  if (saved) {
+    try { const c = JSON.parse(saved.v); if (now() - c.t < 864e5) { voiceCache = c; return c.list; } } catch { /* se vuelve a pedir */ }
+  }
+  const r = await fetch(`${ttsHost(env)}/cognitiveservices/voices/list`, { headers: { 'Ocp-Apim-Subscription-Key': env.AZURE_SPEECH_KEY } });
+  if (!r.ok) fail(502, 'No se pudo leer la lista de voces.');
+  const list = (await r.json())
+    .filter((v) => v.VoiceType === 'Neural' && TTS_VOICE_RE.test(v.ShortName || '') && v.Status !== 'Deprecated')
+    .map((v) => ({ id: v.ShortName, name: v.LocalName || v.DisplayName, gender: v.Gender === 'Female' ? 'f' : v.Gender === 'Male' ? 'm' : '', lang: v.Locale, region: v.LocaleName }));
+  voiceCache = { t: now(), list };
+  await run(env, "INSERT OR REPLACE INTO ajustes (k, v) VALUES ('tts_voces', ?)", JSON.stringify(voiceCache));
+  return list;
+}
+async function ttsUser(env, body) {
+  const d = await verify(env, body.licencia, 'app');
+  if (!d?.uid || d.plan !== 'pro') fail(401, 'Vuelve a iniciar sesión para usar las voces en la nube.');
+  return d;
+}
+const ttsGet = async (env, k) => Number((await one(env, 'SELECT n FROM tts_uso WHERE k = ?', k))?.n) || 0;
+const ttsAdd = (env, k, n) => run(env, 'INSERT INTO tts_uso (k, n, t) VALUES (?, ?, ?) ON CONFLICT(k) DO UPDATE SET n = tts_uso.n + excluded.n, t = excluded.t', k, n, now());
+async function ttsSpeak(env, body, ip) {
+  if (!ttsOn(env)) fail(503, 'Las voces en la nube no están activadas.');
+  if (await limited(env, `tts:${ip}`, 90, 60e3)) fail(429, 'Demasiadas voces seguidas. Espera un momento.');
+  const d = await ttsUser(env, body);
+  const voice = String(body.voz || '');
+  const text = String(body.texto || '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
+  if (!TTS_VOICE_RE.test(voice) || !text || text.length > 300) fail(400, 'Petición de voz no válida.');
+  const day = new Date().toISOString().slice(0, 10);
+  const dayKey = `u:${d.uid}:${day}`, monthKey = `mes:${day.slice(0, 7)}`;
+  const dayMax = Number(env.TTS_DIA_MAX) || 15000, monthMax = Number(env.TTS_MES_MAX) || 450000;
+  if (await ttsGet(env, dayKey) + text.length > dayMax) fail(429, 'Has usado todas las voces en la nube de hoy. Mañana vuelven; mientras, se usa una voz del PC.');
+  if (await ttsGet(env, monthKey) + text.length > monthMax) fail(429, 'Las voces en la nube están agotadas este mes. Se usa una voz del PC.');
+  const lang = voice.split('-').slice(0, 2).join('-');
+  const pitch = Math.round((Math.min(2, Math.max(0, Number(body.tono) || 1)) - 1) * 50);
+  const ssml = `<speak version='1.0' xml:lang='${lang}'><voice name='${voice}'><prosody pitch='${pitch >= 0 ? '+' : ''}${pitch}%'>${xml(text)}</prosody></voice></speak>`;
+  const r = await fetch(`${ttsHost(env)}/cognitiveservices/v1`, {
+    method: 'POST',
+    headers: { 'Ocp-Apim-Subscription-Key': env.AZURE_SPEECH_KEY, 'Content-Type': 'application/ssml+xml', 'X-Microsoft-OutputFormat': 'audio-24khz-48kbitrate-mono-mp3', 'User-Agent': 'TikZone' },
+    body: ssml,
+  });
+  if (r.status === 429) fail(429, 'Las voces en la nube están ocupadas. Se usa una voz del PC.');
+  if (!r.ok) fail(502, 'La voz en la nube no respondió.');
+  const audio = await r.arrayBuffer();
+  await ttsAdd(env, dayKey, text.length);
+  await ttsAdd(env, monthKey, text.length);
+  if (Math.random() < 0.02) await run(env, 'DELETE FROM tts_uso WHERE t < ?', now() - 40 * 864e5);
+  return new Response(audio, { status: 200, headers: { ...SEC_HEADERS, 'content-type': 'audio/mpeg', 'cache-control': 'no-store' } });
+}
+
 const routes = {
+  // Voces en la nube disponibles para la app (vacía si el servidor no tiene la clave de Azure)
+  'POST /api/voces': async (env, { body, ip }) => {
+    if (await limited(env, `voces:${ip}`, 20, 60e3)) fail(429, 'Demasiados intentos.');
+    await ttsUser(env, body);
+    return { voces: ttsOn(env) ? await azureVoices(env) : [] };
+  },
   'GET /api/salud': async (env) => ({ ok: await keys(env).then(() => true, () => false), paypal: !!(env.PAYPAL_CLIENT_ID && env.PAYPAL_SECRET && await planOrEmpty(env)), google: googleOn(env), discord: discordOn(env), correo: mailOn(env) }),
   // Solo datos públicos: el Client ID de PayPal es público por diseño; los secretos nunca salen
   'GET /api/config': async (env) => ({ paypalClientId: env.PAYPAL_CLIENT_ID || '', paypalPlanId: await planOrEmpty(env), paypalEnv: env.PAYPAL_ENV === 'live' ? 'live' : 'sandbox', price: PRICE, google: googleOn(env), discord: discordOn(env), registro: true, codigoCorreo: mailOn(env), soporte: SUPPORT_URL }),
@@ -840,13 +908,15 @@ export async function handle(request, env) {
     await ensureSchema(env);
     const om = request.method === 'GET' && /^\/api\/(google|discord)\/(inicio|vuelta)$/.exec(url.pathname);
     if (om) return await (om[2] === 'inicio' ? oauthStart : oauthBack)(env, request, url, om[1]);
+    const voz = request.method === 'POST' && url.pathname === '/api/voz';
     const fn = routes[`${request.method} ${url.pathname}`];
-    if (!fn) return json(404, { error: 'No existe.' });
+    if (!fn && !voz) return json(404, { error: 'No existe.' });
     const raw = request.method === 'POST' ? await request.text() : '';
     if (raw.length > 64e3) return json(413, { error: 'Demasiado grande.' });
     let body = {};
     if (raw) { try { body = JSON.parse(raw); } catch { fail(400, 'JSON no válido.'); } }
     if (typeof body !== 'object' || !body) body = {};
+    if (voz) return await ttsSpeak(env, body, ip); // responde con el audio (mp3), no con JSON
     return json(200, await fn(env, { request, body, raw, ip, url }));
   } catch (e) {
     if (e instanceof HttpError) return json(e.code, { error: e.message, ...(e.extra || {}) });
