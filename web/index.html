@@ -8,13 +8,13 @@
 <meta name="theme-color" content="#0b0d12" />
 <meta property="og:title" content="TikZone · Juegos interactivos para TikTok LIVE" />
 <meta property="og:description" content="Tu público juega contigo en directo: cada regalo ayuda o sabotea." />
-<meta property="og:image" content="assets/covers/navidad.jpg" />
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Cpath d='M24 2 43 13v22L24 46 5 35V13z' fill='%238B5CF6'/%3E%3Cpath d='M15 16h18l-12 16h12' fill='none' stroke='%23fff' stroke-width='4.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+<meta property="og:image" content="https://tikzone-bdz.pages.dev/assets/covers/supermarket-v2.webp" />
+<link rel="icon" type="image/svg+xml" href="assets/tikzone-mark.svg" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Lilita+One&display=swap" />
-<link rel="stylesheet" href="estilos.css?v=8" />
-<link rel="stylesheet" href="portada.css?v=6" />
+<link rel="stylesheet" href="estilos.css?v=9" />
+<link rel="stylesheet" href="portada.css?v=9" />
 </head>
 <body class="portada">
 <div id="fondo" aria-hidden="true"></div>
@@ -22,12 +22,12 @@
 <header class="nav">
   <div class="wrap nav-in">
     <a href="./" class="brand" aria-label="TikZone">
-      <svg viewBox="0 0 48 48" width="26" height="26" aria-hidden="true"><path d="M24 2 43 13v22L24 46 5 35V13z" fill="currentColor"/><path d="M15 16h18l-12 16h12" fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <img src="assets/tikzone-mark.svg" width="32" height="32" alt="" />
       <span>TikZone</span>
     </a>
     <nav class="links">
-      <a href="#regalos">Cómo se juega</a>
       <a href="#juegos">Juegos</a>
+      <a href="#regalos">Cómo se juega</a>
       <a href="#precio">Precio</a>
       <a href="#preguntas">Preguntas</a>
     </nav>
@@ -38,23 +38,93 @@
 </header>
 
 <main>
-<!-- Portada: el juego de fondo y el mensaje -->
 <section class="hero2">
-  <div class="hero2-bg" aria-hidden="true">
-    <picture>
-      <source media="(max-width: 700px)" srcset="assets/covers/navidad-quitanieves-mobile.webp" />
-      <img src="assets/covers/navidad-quitanieves.webp" width="1440" height="960" fetchpriority="high" alt="" />
-    </picture>
-  </div>
   <div class="wrap hero2-in">
     <div class="hero2-copy">
       <p class="onair"><span class="live-dot"></span> Para streamers de TikTok LIVE</p>
       <h1 class="display">Tu público juega contigo en directo</h1>
-      <p class="lead">Cada regalo, like y comentario de tu LIVE hace algo en pantalla: te ayuda a ganar o te lo pone difícil. Juegos 3D, alertas, overlays y voz, todo en una app.</p>
+      <p class="lead">Salta en Minecraft, despeja la nieve o limpia un supermercado. En TikZone, tú decides qué regalos de tu TikTok LIVE te ayudan y cuáles complican la partida.</p>
       <div class="cta-row">
-        <a class="btn primary lg" href="cuenta.html">Empezar con Discord</a>
-        <a class="btn ghost lg" href="#" data-descarga><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M3 5.5 10.5 4.4v7.2H3zM11.5 4.3 21 3v8.6h-9.5zM3 12.6h7.5v7.1L3 18.6zM11.5 12.6H21V21l-9.5-1.3z"/></svg> Descargar para Windows</a>
+        <a class="btn primary lg hero-download" href="https://github.com/jojue18/tikzone-releases/releases/latest/download/TikZone-Setup.exe" data-descarga>Descargar para Windows</a>
+        <a class="btn ghost lg" href="#juegos">Explorar juegos <span aria-hidden="true">↓</span></a>
       </div>
+      <p class="hero-compat">Windows 10/11 · OBS y TikTok LIVE Studio · <a href="#precio">VIP US$8 al mes</a></p>
+    </div>
+    <nav class="hero-showcase" aria-label="Juegos de TikZone">
+      <a class="showcase-game showcase-featured" href="#limpia-el-super">
+        <img src="assets/covers/supermarket-v2.webp" width="1056" height="704" alt="" fetchpriority="high" />
+        <span class="showcase-caption">
+          <span><strong>Limpia el súper</strong><small>Trapea mientras el chat provoca derrames</small></span>
+          <span class="showcase-arrow" aria-hidden="true">→</span>
+        </span>
+      </a>
+      <a class="showcase-game" href="#minecraft-parkour">
+        <img src="assets/covers/minecraft-parkour-v2.webp" width="1056" height="704" alt="" />
+        <span class="showcase-caption">
+          <strong>Minecraft Parkour</strong>
+          <span class="showcase-arrow" aria-hidden="true">→</span>
+        </span>
+      </a>
+      <a class="showcase-game" href="#navidad-en-blanco">
+        <img src="assets/covers/navidad-quitanieves.webp" width="1440" height="960" alt="" />
+        <span class="showcase-caption">
+          <strong>Navidad en Blanco</strong>
+          <span class="showcase-arrow" aria-hidden="true">→</span>
+        </span>
+      </a>
+    </nav>
+  </div>
+</section>
+
+<!-- Juegos -->
+<section id="juegos" class="band catalog" aria-labelledby="juegos-titulo">
+  <div class="wrap">
+    <div class="head2">
+      <h2 class="display" id="juegos-titulo">Juegos hechos para el directo</h2>
+      <p class="sub">Elige tu juego en TikZone y configura cómo participa tu audiencia.</p>
+    </div>
+    <div class="catalog-grid">
+      <article class="game2" id="minecraft-parkour">
+        <div class="game2-img">
+          <img src="assets/covers/minecraft-parkour-v2.webp" alt="Saltos sobre bloques de colores en un cañón con un portal violeta" width="1056" height="704" loading="lazy" decoding="async" />
+          <span class="catalog-badge trending">Tendencia</span>
+        </div>
+        <div class="game2-info">
+          <h3 class="display">Minecraft Parkour</h3>
+          <p>Salta por los 100 niveles de Parkour Paradise 2, de Hielke Maps. Tu público puede hacerte avanzar o retroceder con regalos.</p>
+          <ul class="feat2"><li>Requiere Minecraft Java</li><li>100 niveles</li></ul>
+        </div>
+      </article>
+      <article class="game2" id="navidad-en-blanco">
+        <div class="game2-img">
+          <img src="assets/covers/navidad-quitanieves.webp" alt="Quitanieves roja abriendo paso hacia una cabaña entre pinos nevados" width="1440" height="960" loading="lazy" decoding="async" />
+          <span class="catalog-badge">Disponible</span>
+        </div>
+        <div class="game2-info">
+          <h3 class="display">Navidad en Blanco</h3>
+          <p>Limpia el campo con tu quitanieves. Tu chat puede despejarte el camino o enterrarte bajo tormentas, cohetes y meteoritos.</p>
+          <ul class="feat2"><li>9:16 y 16:9</li><li>Clima interactivo</li></ul>
+        </div>
+      </article>
+      <article class="game2" id="limpia-el-super">
+        <div class="game2-img">
+          <img src="assets/covers/supermarket-v2.webp" alt="Trapeador azul dejando un rastro limpio entre las estanterías de un supermercado" width="1056" height="704" loading="lazy" decoding="async" />
+          <span class="catalog-badge">Disponible</span>
+        </div>
+        <div class="game2-info">
+          <h3 class="display">Limpia el súper</h3>
+          <p>Trapea el supermercado mientras tu público provoca derrames, envía clientes traviesos o te manda mini robots para ayudarte.</p>
+          <ul class="feat2"><li>9:16 y 16:9</li><li>Partida personalizable</li></ul>
+        </div>
+      </article>
+    </div>
+    <a class="btn ghost catalog-download" href="#" data-descarga>Descargar TikZone para Windows</a>
+    <h3 class="display catalog-soon">Próximamente</h3>
+    <div class="soon2">
+      <article><div class="soon2-img"><img src="assets/covers/vidrio.jpg" alt="" loading="lazy" /><span class="pill2 date">Enero 2027</span></div><h4>Vidrio en las Nubes</h4><p>Llevad un vidrio entre dos por el cielo sin romperlo.</p></article>
+      <article><div class="soon2-img art"><img src="assets/covers/globos.svg" alt="" loading="lazy" /><span class="pill2">Próximamente</span></div><h4>Lluvia de Globos</h4><p>Revienta los globos que manda tu chat.</p></article>
+      <article><div class="soon2-img art"><img src="assets/covers/patitos.svg" alt="" loading="lazy" /><span class="pill2">Próximamente</span></div><h4>Carrera de Patitos</h4><p>Los regalos empujan a los patitos río abajo.</p></article>
+      <article><div class="soon2-img art"><img src="assets/covers/torre.svg" alt="" loading="lazy" /><span class="pill2">Próximamente</span></div><h4>Torre Gigante</h4><p>Cada regalo pone un bloque; los villanos la tumban.</p></article>
     </div>
   </div>
 </section>
@@ -87,37 +157,6 @@
       </div>
     </div>
     <p class="also">Los likes, follows, compartidos y comandos del chat también disparan efectos y metas.</p>
-  </div>
-</section>
-
-<!-- Juegos -->
-<section id="juegos" class="band">
-  <div class="wrap">
-    <div class="head2">
-      <h2 class="display">Juegos hechos para el directo</h2>
-      <p class="sub">En vertical para TikTok y en horizontal para OBS. Los juegos nuevos entran en tu VIP sin pagar más.</p>
-    </div>
-    <article class="game2">
-      <div class="game2-img"><img src="assets/covers/navidad-cohete.webp" alt="Ilustración del cohete navideño despegando en el parque" width="1040" height="585" loading="lazy" decoding="async" /></div>
-      <div class="game2-info">
-        <span class="badge-ok">Ya disponible</span>
-        <h3 class="display">Navidad en Blanco</h3>
-        <p>Limpia el campo con tu quitanieves mientras tu directo te ayuda o te entierra: tormentas, cárcel de hielo, cohetes, meteoritos y Papá Noel.</p>
-        <ul class="feat2">
-          <li>9:16 y 16:9</li>
-          <li>Clima en vivo</li>
-          <li>Héroes y villanos</li>
-          <li>Metas de likes</li>
-          <li>Partidas sin límite</li>
-        </ul>
-      </div>
-    </article>
-    <div class="soon2">
-      <article><div class="soon2-img"><img src="assets/covers/vidrio.jpg" alt="" loading="lazy" /><span class="pill2 date">Enero 2027</span></div><h4>Vidrio en las Nubes</h4><p>Llevad un vidrio entre dos por el cielo sin romperlo.</p></article>
-      <article><div class="soon2-img art"><img src="assets/covers/globos.svg" alt="" loading="lazy" /><span class="pill2">Próximamente</span></div><h4>Lluvia de Globos</h4><p>Revienta los globos que manda tu chat.</p></article>
-      <article><div class="soon2-img art"><img src="assets/covers/patitos.svg" alt="" loading="lazy" /><span class="pill2">Próximamente</span></div><h4>Carrera de Patitos</h4><p>Los regalos empujan a los patitos río abajo.</p></article>
-      <article><div class="soon2-img art"><img src="assets/covers/torre.svg" alt="" loading="lazy" /><span class="pill2">Próximamente</span></div><h4>Torre Gigante</h4><p>Cada regalo pone un bloque; los villanos la tumban.</p></article>
-    </div>
   </div>
 </section>
 
@@ -187,7 +226,7 @@
 
 <footer class="foot">
   <div class="wrap foot-in">
-    <div class="brand small"><svg viewBox="0 0 48 48" width="18" height="18" aria-hidden="true"><path d="M24 2 43 13v22L24 46 5 35V13z" fill="currentColor"/></svg> TikZone</div>
+    <div class="brand small"><img src="assets/tikzone-mark.svg" width="24" height="24" alt="" /> TikZone</div>
     <div class="foot-links">
       <a href="cuenta.html">Mi cuenta</a>
       <a href="#" data-descarga>Descargar</a>
@@ -201,6 +240,6 @@
   </div>
 </footer>
 
-<script src="app.js?v=7"></script>
+<script src="app.js?v=10"></script>
 </body>
 </html>

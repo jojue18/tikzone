@@ -59,8 +59,9 @@ h1, h2, h3, h4 { margin: 0; letter-spacing: -0.02em; color: #fff; }
 /* navegación */
 .nav { position: sticky; top: 0; z-index: 20; background: rgba(11, 13, 18, .78); backdrop-filter: blur(14px); border-bottom: 1px solid var(--line); }
 .nav-in { display: flex; align-items: center; gap: 28px; height: 64px; }
-.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 17px; color: #fff; }
-.brand svg { color: var(--accent); }
+.brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 19px; letter-spacing: -.035em; color: #fff; }
+.brand img { flex: none; }
+.brand.small { font-size: 15px; }
 .links { display: flex; gap: 22px; margin-right: auto; font-size: 14px; color: var(--muted); }
 .links a:hover { color: #fff; }
 .nav-cta { display: flex; gap: 8px; }
