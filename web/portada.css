@@ -73,7 +73,7 @@
 .also { margin: 20px 0 0; color: var(--muted); font-size: 14px; }
 
 .catalog { padding-top: 56px; }
-.catalog-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.catalog-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .game2 { display: flex; flex-direction: column; min-width: 0; border-radius: 12px; overflow: hidden; border: 1px solid var(--line2); background: var(--panel); scroll-margin-top: 84px; }
 .game2:target { border-color: #c4b5fd; }
 .game2-img { position: relative; overflow: hidden; aspect-ratio: 16 / 10; background: var(--bg); }
