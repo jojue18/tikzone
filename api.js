@@ -36,6 +36,8 @@ const SCHEMA = [
   // historial del panel de admin (VIP regalados o quitados a mano)
   // caracteres de voz en la nube gastados (por usuario y día, y de toda la app por mes)
   'CREATE TABLE IF NOT EXISTS tts_uso (k TEXT PRIMARY KEY, n INTEGER NOT NULL, t INTEGER NOT NULL)',
+  // mensajes leídos con cada voz en la nube, por semana (para la «Tendencia» del catálogo)
+  'CREATE TABLE IF NOT EXISTS tts_voz (voz TEXT NOT NULL, semana INTEGER NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (voz, semana))',
   'CREATE TABLE IF NOT EXISTS regalos (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL, dias INTEGER NOT NULL, hasta INTEGER NOT NULL, admin TEXT NOT NULL, nota TEXT, t INTEGER NOT NULL)',
 ];
 
@@ -555,6 +557,16 @@ async function azureVoices(env) {
   await run(env, "INSERT OR REPLACE INTO ajustes (k, v) VALUES ('tts_voces', ?)", JSON.stringify(voiceCache));
   return list;
 }
+// Las voces más usadas en los directos de las dos últimas semanas (mínimo 10 mensajes para contar).
+const week = () => Math.floor(now() / (7 * 864e5));
+let trendCache = null;
+async function ttsTrend(env) {
+  if (trendCache?.list.length && now() - trendCache.t < 10 * 60e3) return trendCache.list;
+  const w = week();
+  const rows = (await env.DB.prepare('SELECT voz, SUM(n) AS n FROM tts_voz WHERE semana >= ? GROUP BY voz HAVING SUM(n) >= 10 ORDER BY n DESC LIMIT 6').bind(w - 1).all()).results || [];
+  trendCache = { t: now(), list: rows.map((r) => ({ id: r.voz, n: Number(r.n) || 0 })) };
+  return trendCache.list;
+}
 async function ttsUser(env, body) {
   const d = await verify(env, body.licencia, 'app');
   if (!d?.uid || d.plan !== 'pro') fail(401, 'Vuelve a iniciar sesión para usar las voces en la nube.');
@@ -587,6 +599,7 @@ async function ttsSpeak(env, body, ip) {
   const audio = await r.arrayBuffer();
   await ttsAdd(env, dayKey, text.length);
   await ttsAdd(env, monthKey, text.length);
+  await run(env, 'INSERT INTO tts_voz (voz, semana, n) VALUES (?, ?, 1) ON CONFLICT(voz, semana) DO UPDATE SET n = tts_voz.n + 1', voice, week());
   if (Math.random() < 0.02) await run(env, 'DELETE FROM tts_uso WHERE t < ?', now() - 40 * 864e5);
   return new Response(audio, { status: 200, headers: { ...SEC_HEADERS, 'content-type': 'audio/mpeg', 'cache-control': 'no-store' } });
 }
@@ -596,7 +609,8 @@ const routes = {
   'POST /api/voces': async (env, { body, ip }) => {
     if (await limited(env, `voces:${ip}`, 20, 60e3)) fail(429, 'Demasiados intentos.');
     await ttsUser(env, body);
-    return { voces: ttsOn(env) ? await azureVoices(env) : [] };
+    if (!ttsOn(env)) return { voces: [], tendencia: [] };
+    return { voces: await azureVoices(env), tendencia: await ttsTrend(env) };
   },
   'GET /api/salud': async (env) => ({ ok: await keys(env).then(() => true, () => false), paypal: !!(env.PAYPAL_CLIENT_ID && env.PAYPAL_SECRET && await planOrEmpty(env)), google: googleOn(env), discord: discordOn(env), correo: mailOn(env) }),
   // Solo datos públicos: el Client ID de PayPal es público por diseño; los secretos nunca salen
