@@ -50,6 +50,22 @@ textarea { display: block; width: 100%; padding: 10px 12px; border-radius: 8px; 
 .btn:disabled { opacity: .5; pointer-events: none; }
 .res-ok { margin: 0 0 10px; color: #8ef0c8; font-size: 14px; }
 .fine a { color: var(--accent); }
+/* cuenta de TikTok vinculada (fila del usuario y editor debajo) */
+.fila.fila-u { grid-template-columns: 1fr auto; }
+.fila.fila-u .acc { grid-column: 1 / -1; justify-content: flex-start; flex-wrap: wrap; }
+.fila .tt { margin: 2px 0 1px; font-size: 12px; color: var(--muted); }
+.fila .tt b { color: #e9e3ff; font-weight: 600; }
+.fila .tt.none { color: var(--dim); font-style: italic; }
+.tt-edit { display: grid; gap: 8px; padding: 14px; background: #0f1218; font-size: 13px; }
+.tt-head { color: var(--muted); }
+.tt-head b { color: #fff; font-weight: 600; word-break: break-all; }
+.tt-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.tt-in { position: relative; flex: 1 1 200px; }
+.tt-in span { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--dim); font-size: 14px; pointer-events: none; }
+.tt-in input { margin: 0; height: 32px; padding-left: 26px; font-size: 13px; }
+.tt-msg { margin: 0; color: #fda4af; font-size: 12px; }
+.tt-msg:empty { display: none; }
+.tt-fine { margin: 0; color: var(--dim); font-size: 12px; line-height: 1.5; }
 
 @media (max-width: 620px) {
   .adm-tag { display: none; }

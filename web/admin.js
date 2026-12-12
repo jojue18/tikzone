@@ -1,4 +1,5 @@
-// Panel de administración de TikZone: regalar, alargar o quitar VIP por correo (API /api/admin/*, nube/api.js).
+// Panel de administración de TikZone: regalar, alargar o quitar VIP por correo y ver, cambiar o quitar la cuenta de
+// TikTok vinculada de cada usuario (API /api/admin/*, nube/api.js).
 // Usa la misma sesión que «Mi cuenta» (cuenta.html). Solo funciona con una cuenta de ADMIN_EMAILS.
 (() => {
   const KEY = 'tz-web-token';
@@ -48,17 +49,23 @@
     : 'sin registrar (VIP guardado)');
   function fila(u) {
     const st = u.pro ? `<span class="st ok">Hasta el ${fmt(u.until)}</span>` : `<span class="st off">${u.until ? `Terminó el ${fmt(u.until)}` : 'Sin VIP'}</span>`;
-    const tt = u.tiktok ? ` · @${esc(u.tiktok)}` : '';
+    const tt = u.tiktok
+      ? `<div class="tt"><span>TikTok</span> <b>@${esc(u.tiktok)}</b></div>`
+      : '<div class="tt none">Sin cuenta de TikTok vinculada</div>';
     return `<div class="fila fila-u">
-      <div><div class="em">${esc(u.email)}</div><div class="sub">${u.pro ? `${origen(u)} · ` : ''}${esc(como(u))}${tt} · ${alta(u)}</div></div>
+      <div><div class="em">${esc(u.email)}</div>${tt}<div class="sub">${u.pro ? `${origen(u)} · ` : ''}${esc(como(u))} · ${alta(u)}</div></div>
       ${st}
       <div class="acc">
+        <button type="button" class="btn ghost xs" data-tt="${esc(u.email)}" data-tt-val="${esc(u.tiktok || '')}">${u.tiktok ? 'Cambiar TikTok' : 'Vincular TikTok'}</button>
         <button type="button" class="btn ghost xs" data-mas="${esc(u.email)}">+1 mes</button>
         ${u.password ? `<button type="button" class="btn ghost xs" data-clave="${esc(u.email)}" title="Para quien olvidó su contraseña (ticket en Discord)">Contraseña temporal</button>` : ''}
         ${u.pro ? `<button type="button" class="btn ghost xs bad" data-quitar="${esc(u.email)}">Quitar</button>` : ''}
       </div>
     </div>`;
   }
+  // Historial: VIP regalado o quitado, contraseña temporal y cambios de la cuenta de TikTok
+  const soloNota = (h) => !h.dias && h.nota && (h.nota === 'Contraseña temporal' || h.nota === 'VIP quitado' || h.nota.startsWith('TikTok'));
+  const detalle = (h) => (soloNota(h) ? h.nota : `${h.dias ? `+${durTxt(h.dias)}` : 'VIP quitado'}${h.nota ? ` · ${h.nota}` : ''}`);
   const TITULO = { vip: 'VIP activos', todos: 'Todos los registrados', novip: 'Registrados sin VIP' };
   const VACIO = { vip: 'Todavía no hay nadie con VIP.', todos: 'Todavía no se ha registrado nadie.', novip: 'Todos los registrados tienen VIP.' };
   function pintar(d, q, sumar) {
@@ -71,12 +78,12 @@
     $('#ver').hidden = !!q;
     const html = d.usuarios.map(fila).join('');
     if (sumar) $('#lista').insertAdjacentHTML('beforeend', html);
-    else $('#lista').innerHTML = html || `<div class="vacio">${q ? 'Ningún correo coincide.' : VACIO[ver]}</div>`;
+    else $('#lista').innerHTML = html || `<div class="vacio">${q ? 'Ningún correo ni cuenta de TikTok coincide.' : VACIO[ver]}</div>`;
     $('#mas').hidden = !d.mas;
     $('#historial').innerHTML = d.historial.length ? d.historial.map((h) => `<div class="fila">
-        <div><div class="em">${esc(h.email)}</div><div class="sub">${h.dias ? `+${durTxt(h.dias)}` : h.nota === 'Contraseña temporal' ? '' : 'VIP quitado'}${h.nota ? `${h.dias || h.nota !== 'Contraseña temporal' ? ' · ' : ''}${esc(h.nota)}` : ''} · por ${esc(h.admin)}</div></div>
+        <div><div class="em">${esc(h.email)}</div><div class="sub">${esc(detalle(h))} · por ${esc(h.admin)}</div></div>
         <span class="st">${fmt(h.t)}</span><span></span>
-      </div>`).join('') : '<div class="vacio">Aún no has regalado ni quitado VIP.</div>';
+      </div>`).join('') : '<div class="vacio">Aún no hay movimientos.</div>';
   }
   let q = '';
   let ver = 'vip';
@@ -136,8 +143,65 @@
     try { await navigator.clipboard.writeText(ultimo); toast('Mensaje copiado'); } catch { toast('No se pudo copiar'); }
   });
 
+  // ---------- cuenta de TikTok vinculada ----------
+  // Se edita en una fila que se abre debajo del usuario. El servidor comprueba que quien guarda es admin.
+  const cerrarTikTok = () => { for (const f of document.querySelectorAll('.tt-edit')) f.remove(); };
+  function abrirTikTok(btn) {
+    const abierta = btn.closest('.fila').nextElementSibling;
+    cerrarTikTok();
+    if (abierta?.classList.contains('tt-edit')) return; // segundo clic: se cierra
+    const email = btn.dataset.tt;
+    const actual = btn.dataset.ttVal;
+    btn.closest('.fila').insertAdjacentHTML('afterend', `<form class="tt-edit" novalidate>
+      <div class="tt-head">Cuenta de TikTok de <b>${esc(email)}</b></div>
+      <div class="tt-row">
+        <div class="tt-in"><span aria-hidden="true">@</span><input name="tiktok" value="${esc(actual)}" maxlength="25" autocomplete="off" spellcheck="false" placeholder="usuario_de_tiktok" aria-label="Usuario de TikTok" /></div>
+        <button type="submit" class="btn primary xs">Guardar</button>
+        ${actual ? '<button type="button" class="btn ghost xs bad" data-tt-quitar>Desvincular</button>' : ''}
+        <button type="button" class="btn ghost xs" data-tt-cancelar>Cancelar</button>
+      </div>
+      <p class="tt-msg" role="alert"></p>
+      <p class="tt-fine">La app de esta persona usa la cuenta nueva al abrirse o en unos minutos, y se desconecta del LIVE de la anterior. Si la desvinculas, la app le pide vincular otra.</p>
+    </form>`);
+    const f = btn.closest('.fila').nextElementSibling;
+    f.dataset.email = email;
+    f.dataset.actual = actual;
+    const inp = f.tiktok;
+    inp.focus();
+    inp.setSelectionRange(inp.value.length, inp.value.length);
+  }
+  async function guardarTikTok(f, valor) {
+    const msg = f.querySelector('.tt-msg');
+    const nuevo = String(valor).trim().replace(/^@+/, '').toLowerCase();
+    msg.textContent = '';
+    if (nuevo && !/^[a-z0-9._]{2,24}$/.test(nuevo)) { msg.textContent = 'Solo letras, números, punto y guion bajo (de 2 a 24).'; return; }
+    if (nuevo === f.dataset.actual) { cerrarTikTok(); return; }
+    if (!nuevo && !confirm(`¿Desvincular @${f.dataset.actual} de ${f.dataset.email}? Su app le pedirá vincular otra cuenta.`)) return;
+    if (nuevo && f.dataset.actual && !confirm(`¿Cambiar la cuenta de ${f.dataset.email} de @${f.dataset.actual} a @${nuevo}? Hazlo solo si te lo pidió por soporte y comprobaste que es su cuenta.`)) return;
+    for (const b of f.querySelectorAll('button')) b.disabled = true;
+    try {
+      await api('/api/admin/tiktok', { email: f.dataset.email, tiktok: nuevo });
+      await cargar();
+      toast(nuevo ? `Cuenta de TikTok: @${nuevo}` : 'Cuenta de TikTok desvinculada');
+    } catch (err) {
+      msg.textContent = err.message;
+      for (const b of f.querySelectorAll('button')) b.disabled = false;
+    }
+  }
+  $('#lista').addEventListener('submit', (e) => {
+    const f = e.target.closest('.tt-edit');
+    if (!f) return;
+    e.preventDefault();
+    guardarTikTok(f, f.tiktok.value);
+  });
+  $('#lista').addEventListener('keydown', (e) => { if (e.key === 'Escape' && e.target.closest('.tt-edit')) cerrarTikTok(); });
+
   // ---------- acciones de la lista ----------
   $('#lista').addEventListener('click', async (e) => {
+    const ttBtn = e.target.closest('[data-tt]');
+    if (ttBtn) { abrirTikTok(ttBtn); return; }
+    if (e.target.closest('[data-tt-cancelar]')) { cerrarTikTok(); return; }
+    if (e.target.closest('[data-tt-quitar]')) { guardarTikTok(e.target.closest('.tt-edit'), ''); return; }
     const mas = e.target.closest('[data-mas]');
     const quitar = e.target.closest('[data-quitar]');
     const clave = e.target.closest('[data-clave]');

@@ -770,12 +770,13 @@ const routes = {
   'GET /api/admin/vips': async (env, { request, url }) => {
     const a = await admin(env, request);
     const q = cleanEmail(url.searchParams.get('q')).replace(/[%_\\]/g, '');
+    const qt = q.replace(/^@+/, ''); // también se busca por la cuenta de TikTok vinculada (con o sin @)
     const ver = ['todos', 'novip'].includes(url.searchParams.get('ver')) ? url.searchParams.get('ver') : 'vip';
     const p = Math.min(1000, Math.max(0, Math.floor(Number(url.searchParams.get('p')) || 0)));
     const t = now();
     const page = (sql, ...args) => env.DB.prepare(`${sql} LIMIT ${ADMIN_PAGE + 1} OFFSET ${p * ADMIN_PAGE}`).bind(...args).all();
     const rows = q
-      ? await page('SELECT * FROM usuarios WHERE email LIKE ? ORDER BY vip_hasta DESC, creado DESC', `%${q}%`)
+      ? await page('SELECT * FROM usuarios WHERE email LIKE ? OR (? != \'\' AND tiktok LIKE ?) ORDER BY vip_hasta DESC, creado DESC', `%${q}%`, qt, `%${qt}%`)
       : ver === 'todos'
         ? await page('SELECT * FROM usuarios WHERE verificado = 1 OR hash IS NOT NULL ORDER BY creado DESC')
         : ver === 'novip'
@@ -832,7 +833,6 @@ const routes = {
     return { usuario: adminRow(v), paypalCancelada: cancelada, avisoPaypal: wasPaypal && !cancelada };
   },
 
-  // Permite a soporte desvincular o cambiar el @tiktok de una cuenta
   // Olvidó la contraseña (ticket en Discord): pone una temporal y cierra sus sesiones. El admin se la pasa
   // por el ticket y la persona la cambia en «Mi cuenta». Se anota en el historial.
   'POST /api/admin/clave': async (env, { request, body }) => {
@@ -847,17 +847,22 @@ const routes = {
     return { temporal, usuario: adminRow(await byId(env, u.id)) };
   },
 
+  // Soporte cambia o quita (tiktok vacío) la cuenta de TikTok vinculada de una cuenta. Solo admins (admin() responde
+  // 404 a los demás). La app lo ve al abrirse y, como mucho, en 10 minutos; si quedó sin vincular, pide vincular otra.
   'POST /api/admin/tiktok': async (env, { request, body }) => {
-    await admin(env, request);
+    const a = await admin(env, request);
     const u = await byEmail(env, cleanEmail(body.email));
     if (!u) fail(404, 'No hay ninguna cuenta con ese correo.');
     const tt = cleanTikTok(body.tiktok);
-    if (tt && !TIKTOK_RE.test(tt)) fail(400, 'Usuario de TikTok no válido.');
+    if (tt && !TIKTOK_RE.test(tt)) fail(400, 'Usuario de TikTok no válido (solo letras, números, punto y guion bajo; de 2 a 24).');
+    if ((u.tiktok || '') === tt) return { usuario: adminRow(u), sinCambios: true };
     if (tt) {
-      const taken = await one(env, 'SELECT id FROM usuarios WHERE tiktok = ? AND id != ?', tt, u.id);
-      if (taken) fail(409, `@${tt} ya está vinculada a otra cuenta.`);
+      const taken = await one(env, 'SELECT email FROM usuarios WHERE tiktok = ? AND id != ?', tt, u.id);
+      if (taken) fail(409, `@${tt} ya está vinculada a otra cuenta (${taken.email}). Quítasela primero.`);
     }
     await run(env, 'UPDATE usuarios SET tiktok = ?, tiktok_at = ? WHERE id = ?', tt || null, tt ? now() : null, u.id);
+    const nota = (tt ? (u.tiktok ? `TikTok: @${u.tiktok} → @${tt}` : `TikTok vinculado: @${tt}`) : `TikTok desvinculado: @${u.tiktok}`).slice(0, 80);
+    await run(env, 'INSERT INTO regalos (email, dias, hasta, admin, nota, t) VALUES (?, 0, ?, ?, ?, ?)', u.email, Number(u.vip_hasta) || 0, a.email, nota, now());
     return { usuario: adminRow(await byId(env, u.id)) };
   },
 
