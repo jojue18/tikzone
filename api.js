@@ -738,12 +738,17 @@ const routes = {
     }
     const user = cleanTikTok(body.username);
     if (!TIKTOK_RE.test(user)) fail(400, 'Usuario de TikTok no válido (solo letras, números, punto y guion bajo).');
-    if (u.tiktok && u.tiktok !== user) fail(409, `Tu suscripción ya está vinculada a @${u.tiktok}. Para cambiarla abre soporte.`);
+    if (u.tiktok && u.tiktok !== user) fail(409, `Tu suscripción ya está vinculada a @${u.tiktok}. Para cambiarla, abre un ticket de soporte en el Discord de TikZone.`);
     if (!u.tiktok) {
       const taken = await one(env, 'SELECT id FROM usuarios WHERE tiktok = ? AND id != ?', user, u.id);
-      if (taken) fail(409, `@${user} ya está vinculada a otra suscripción. Contacta con soporte.`);
-      await run(env, 'UPDATE usuarios SET tiktok = ?, tiktok_at = ? WHERE id = ?', user, now(), u.id);
+      if (taken) fail(409, `@${user} ya está vinculada a otra cuenta de TikZone. Si es tuya, abre un ticket de soporte en el Discord de TikZone.`);
+      // Solo se escribe si sigue vacío: el usuario vincula una vez; después solo un admin la cambia (/api/admin/tiktok).
+      // El índice único usuarios_tiktok impide la misma cuenta de TikTok en dos cuentas aunque lleguen a la vez.
+      try {
+        await run(env, 'UPDATE usuarios SET tiktok = ?, tiktok_at = ? WHERE id = ? AND tiktok IS NULL', user, now(), u.id);
+      } catch { fail(409, `@${user} ya está vinculada a otra cuenta de TikZone. Si es tuya, abre un ticket de soporte en el Discord de TikZone.`); }
       u = await byId(env, u.id);
+      if (u.tiktok !== user) fail(409, `Tu suscripción ya está vinculada a @${u.tiktok}. Para cambiarla, abre un ticket de soporte en el Discord de TikZone.`);
     }
     return { licencia: await appLicense(env, u), link: { tiktokUsername: u.tiktok, linkedAt: Number(u.tiktok_at) || now() } };
   },
@@ -860,7 +865,9 @@ const routes = {
       const taken = await one(env, 'SELECT email FROM usuarios WHERE tiktok = ? AND id != ?', tt, u.id);
       if (taken) fail(409, `@${tt} ya está vinculada a otra cuenta (${taken.email}). Quítasela primero.`);
     }
-    await run(env, 'UPDATE usuarios SET tiktok = ?, tiktok_at = ? WHERE id = ?', tt || null, tt ? now() : null, u.id);
+    try {
+      await run(env, 'UPDATE usuarios SET tiktok = ?, tiktok_at = ? WHERE id = ?', tt || null, tt ? now() : null, u.id);
+    } catch { fail(409, `@${tt} ya está vinculada a otra cuenta.`); }
     const nota = (tt ? (u.tiktok ? `TikTok: @${u.tiktok} → @${tt}` : `TikTok vinculado: @${tt}`) : `TikTok desvinculado: @${u.tiktok}`).slice(0, 80);
     await run(env, 'INSERT INTO regalos (email, dias, hasta, admin, nota, t) VALUES (?, 0, ?, ?, ?, ?)', u.email, Number(u.vip_hasta) || 0, a.email, nota, now());
     return { usuario: adminRow(await byId(env, u.id)) };
