@@ -1010,7 +1010,7 @@ const routes = {
     const usado = await one(env, 'SELECT * FROM codigos_canjeados WHERE uid = ?', d.uid);
     if (usado?.user_id === 'anulado') return { email, yaAnulado: true };
     if (!usado) {
-      await run(env, 'INSERT OR IGNORE INTO codigos_canjeados (uid, email, user_id, t) VALUES (?, ?, ?, ?)', d.uid, email, 'anulado', now());
+      await run(env, 'INSERT OR IGNORE INTO codigos_canjeados (uid, email, user_id, t) VALUES (?, ?, ?, ?)', d.uid, email, 'anulado', 0); // t = 0: nunca se usó
     } else {
       await run(env, 'UPDATE codigos_canjeados SET user_id = ? WHERE uid = ?', 'anulado', d.uid);
       const u = await byId(env, usado.user_id);
