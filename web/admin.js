@@ -139,6 +139,98 @@
       toast('VIP regalado');
     } catch (err) { msg.textContent = err.message; } finally { $('#dar').disabled = false; }
   });
+  $('#form-anular').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const msg = $('#msg-anular');
+    msg.textContent = '';
+    const codigo = f.codigo.value.replace(/\s+/g, '');
+    if (!/^TZ[A-Z2-9]{20}$/i.test(codigo.replace(/-/g, '')) && codigo.split('.').length !== 3) { msg.textContent = 'Pega el código completo.'; return; }
+    if (!confirm('¿Anular este código? No se puede deshacer.')) return;
+    $('#anular').disabled = true;
+    try {
+      const r = await api('/api/admin/anular-codigo', { codigo });
+      f.reset();
+      msg.textContent = r.yaAnulado ? `Ese código (${r.email}) ya estaba anulado.` : r.yaUsado ? `Anulado. ${r.email} ya lo había usado: se le quitó el VIP regalado.` : `Anulado. Era de ${r.email} y nadie lo había usado.`;
+      toast('Código anulado');
+      await Promise.all([cargar(), cargarCodigos()]);
+    } catch (err) { msg.textContent = err.message; } finally { $('#anular').disabled = false; }
+  });
+
+  // ---------- códigos de acceso (los crea el servidor; aquí no hay ninguna llave) ----------
+  const DESCARGA = 'https://github.com/jojue18/tikzone-releases/releases/latest/download/TikZone-Setup.exe';
+  const VIDA = Date.UTC(2100, 0, 1);
+  const hastaTxt = (ms) => (ms >= VIDA ? 'de por vida' : `hasta el ${fmt(ms)}`);
+  let diasCodigo = 30;
+  let codigoHecho = null;
+  const mensajeCodigo = (c) => [
+    'Tu VIP de TikZone ya está activo.',
+    '',
+    `1. Descarga la app: ${DESCARGA}`,
+    '2. Ábrela y pulsa «Tengo un código VIP».',
+    `3. Correo: ${c.email}`,
+    `4. Código: ${c.codigo}`,
+    '',
+    `Duración: ${hastaTxt(c.hasta)}.`,
+    '',
+    'El código se activa una sola vez (con internet) y queda en ese PC. Si cambias de PC, entra con «Continuar con Discord» o «Continuar con Google» usando este mismo correo. No lo compartas: si se usa en otro PC, no funcionará.',
+  ].join('\n');
+  $('#dur-codigo').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-d]');
+    if (!b) return;
+    diasCodigo = b.dataset.d === 'vida' ? 'vida' : Number(b.dataset.d);
+    for (const x of $('#dur-codigo').children) { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', String(x === b)); }
+    $('#crear-codigo').textContent = diasCodigo === 'vida' ? 'Crear código de por vida' : `Crear código de ${durTxt(diasCodigo)}`;
+  });
+  const ESTADO = { 'sin-usar': ['ok', 'Sin usar'], usado: ['', 'Usado'], anulado: ['off', 'Anulado'] };
+  async function cargarCodigos() {
+    const d = await api('/api/admin/codigos');
+    $('#lista-codigos').innerHTML = d.codigos.length ? d.codigos.map((c) => `<div class="fila fila-u">
+      <div><div class="em">${esc(c.email)}</div><div class="sub">…${esc(c.fin)} · ${hastaTxt(c.hasta)} · creado el ${fmt(c.creado)}${c.usado ? ` · usado el ${fmt(c.usado)}` : ''}${c.nota ? ` · ${esc(c.nota)}` : ''}</div></div>
+      <span class="st ${ESTADO[c.estado][0]}">${ESTADO[c.estado][1]}</span>
+      <div class="acc">${c.estado === 'anulado' ? '' : `<button type="button" class="btn ghost xs bad" data-anular-uid="${esc(c.uid)}" data-email="${esc(c.email)}">Anular</button>`}</div>
+    </div>`).join('') : '<p class="fine">Aún no has creado códigos desde aquí.</p>';
+  }
+  $('#lista-codigos').addEventListener('click', async (e) => {
+    const b = e.target.closest('button[data-anular-uid]');
+    if (!b) return;
+    if (!confirm(`¿Anular el código de ${b.dataset.email}? No se puede deshacer. Si ya lo usó, pierde el VIP regalado.`)) return;
+    b.disabled = true;
+    try {
+      const r = await api('/api/admin/anular-codigo', { uid: b.dataset.anularUid });
+      toast(r.yaUsado ? 'Anulado: se le quitó el VIP regalado' : 'Código anulado');
+      await Promise.all([cargar(), cargarCodigos()]);
+    } catch (err) { toast(err.message); b.disabled = false; }
+  });
+  $('#form-codigo').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const msg = $('#msg-codigo');
+    msg.textContent = '';
+    const email = f.email.value.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) { msg.textContent = 'Escribe un correo válido.'; return; }
+    $('#crear-codigo').disabled = true;
+    try {
+      codigoHecho = await api('/api/admin/crear-codigo', { email, dias: diasCodigo, nota: f.nota.value });
+      $('#res-codigo-texto').textContent = `Código para ${codigoHecho.email}, ${hastaTxt(codigoHecho.hasta)}. Solo se ve ahora:`;
+      $('#codigo-nuevo').textContent = codigoHecho.codigo;
+      $('#res-codigo').hidden = false;
+      f.reset();
+      await cargarCodigos();
+    } catch (err) { msg.textContent = err.message; } finally { $('#crear-codigo').disabled = false; }
+  });
+  $('#copiar-codigo').addEventListener('click', async () => {
+    if (!codigoHecho) return;
+    try { await navigator.clipboard.writeText(mensajeCodigo(codigoHecho)); toast('Mensaje copiado'); } catch { toast('No se pudo copiar'); }
+  });
+  $('#txt-codigo').addEventListener('click', () => {
+    if (!codigoHecho) return;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([mensajeCodigo(codigoHecho) + '\n'], { type: 'text/plain' }));
+    a.download = `TikZone-VIP-${codigoHecho.email.replace(/[^a-z0-9._-]/gi, '_')}.txt`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  });
   $('#copiar-mensaje').addEventListener('click', async () => {
     try { await navigator.clipboard.writeText(ultimo); toast('Mensaje copiado'); } catch { toast('No se pudo copiar'); }
   });
@@ -241,6 +333,7 @@ Entra en ${WEB}/cuenta.html con ${email} y cámbiala en «Cambiar contraseña».
     if (!token()) return noExiste();
     try {
       await cargar();
+      cargarCodigos().catch((err) => toast(err.message));
       document.title = 'TikZone · Administración';
       $('#aviso').hidden = true;
       $('#tag').hidden = false;

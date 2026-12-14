@@ -13,6 +13,8 @@
 //     renuevan, cancelan o suspenden.
 //   - La app recibe una licencia firmada con Ed25519 (3 días, se renueva sola). La clave pública está en
 //     la app (electron/licenseKey.cjs); sin la privada nadie puede fabricar una licencia.
+//   - Las sesiones de la web y del panel de admin se firman aparte, con WEB_TOKEN_SECRET (HMAC, solo en Cloudflare).
+//   - Los códigos de acceso (TZ-XXXXX-…) los crea el servidor desde el panel de admin y se guardan cifrados (hash).
 //
 // Variables (Cloudflare → tu proyecto de Pages → Settings → Variables and Secrets). Ver nube/README.md.
 
@@ -39,6 +41,10 @@ const SCHEMA = [
   // mensajes leídos con cada voz en la nube, por semana (para la «Tendencia» del catálogo)
   'CREATE TABLE IF NOT EXISTS tts_voz (voz TEXT NOT NULL, semana INTEGER NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (voz, semana))',
   'CREATE TABLE IF NOT EXISTS regalos (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL, dias INTEGER NOT NULL, hasta INTEGER NOT NULL, admin TEXT NOT NULL, nota TEXT, t INTEGER NOT NULL)',
+  // códigos de acceso ya canjeados (o anulados por un admin): cada código vale UNA vez y queda atado a una cuenta
+  'CREATE TABLE IF NOT EXISTS codigos_canjeados (uid TEXT PRIMARY KEY, email TEXT NOT NULL, user_id TEXT NOT NULL, t INTEGER NOT NULL)',
+  // códigos de acceso creados por el servidor desde el panel (TZ-XXXXX-…): solo se guarda su huella, nunca el código
+  'CREATE TABLE IF NOT EXISTS codigos_acceso (hash TEXT PRIMARY KEY, uid TEXT UNIQUE NOT NULL, email TEXT NOT NULL, hasta INTEGER NOT NULL, fin TEXT NOT NULL, admin TEXT NOT NULL, nota TEXT, creado INTEGER NOT NULL)',
 ];
 
 // ---------- utilidades ----------
@@ -104,6 +110,41 @@ async function verify(env, jwt, aud) {
     return d;
   } catch (e) {
     if (e instanceof HttpError) throw e;
+    return null;
+  }
+}
+
+// ---------- sesiones de la web (HMAC con su propio secreto) ----------
+// Las sesiones de la web y del panel de admin, y el «state» de Google/Discord, se firman con WEB_TOKEN_SECRET: un
+// secreto aparte que solo vive en Cloudflare. Así la llave de licencias (la que fabrica VIP para la app) no sirve
+// para fabricarse una sesión de admin, y una fuga de este secreto no sirve para fabricar licencias.
+// Sin WEB_TOKEN_SECRET se sigue firmando con la llave de licencias, como antes, para no romper nada al desplegar.
+let webKeyCache = null;
+const webSecret = (env) => { const s = String(env.WEB_TOKEN_SECRET || ''); return s.length >= 32 ? s : ''; };
+async function webKey(env) {
+  const s = webSecret(env);
+  if (!s) return null;
+  if (webKeyCache?.s !== s) webKeyCache = { s, k: await crypto.subtle.importKey('raw', enc.encode(s), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']) };
+  return webKeyCache.k;
+}
+async function signWeb(env, payload) {
+  const k = await webKey(env);
+  if (!k) return sign(env, payload);
+  const body = `${jsonB64u({ alg: 'HS256', typ: 'JWT' })}.${jsonB64u(payload)}`;
+  return `${body}.${b64u(await crypto.subtle.sign('HMAC', k, enc.encode(body)))}`;
+}
+async function verifyWeb(env, jwt, aud) {
+  const k = await webKey(env);
+  if (!k) return verify(env, jwt, aud);
+  try {
+    const [h, p, s] = String(jwt || '').split('.');
+    if (!h || !p || !s || jwt.length > 4096) return null;
+    if (parseB64u(h).alg !== 'HS256') return null; // una sesión firmada con la llave de licencias ya no vale
+    if (!(await crypto.subtle.verify('HMAC', k, unb64u(s), enc.encode(`${h}.${p}`)))) return null;
+    const d = parseB64u(p);
+    if (d.aud !== aud || !(Number(d.exp) * 1000 > now())) return null;
+    return d;
+  } catch {
     return null;
   }
 }
@@ -186,7 +227,7 @@ const status = (u) => ({
 });
 function webToken(env, u) {
   const t = Math.floor(now() / 1000);
-  return sign(env, { sub: u.email, uid: u.id, tv: Number(u.token_ver) || 0, aud: 'web', iat: t, exp: t + WEB_TOKEN_DAYS * 86400 });
+  return signWeb(env, { sub: u.email, uid: u.id, tv: Number(u.token_ver) || 0, aud: 'web', iat: t, exp: t + WEB_TOKEN_DAYS * 86400 });
 }
 function appLicense(env, u) {
   const t = Math.floor(now() / 1000);
@@ -453,7 +494,7 @@ async function oauthStart(env, request, url, prov) {
   if (sid && !SID_RE.test(sid)) return page('Enlace no válido', `Vuelve a la app y pulsa otra vez «Continuar con ${P.name}».`, false);
   const nonce = randomId(16);
   const t = Math.floor(now() / 1000);
-  const state = await sign(env, { aud: `${prov[0]}-state`, sid: sid || null, n: nonce, iat: t, exp: t + 600 });
+  const state = await signWeb(env, { aud: `${prov[0]}-state`, sid: sid || null, n: nonce, iat: t, exp: t + 600 });
   return new Response(null, {
     status: 302,
     headers: {
@@ -467,7 +508,7 @@ async function oauthStart(env, request, url, prov) {
 
 async function oauthBack(env, request, url, prov) {
   const P = PROVIDERS[prov];
-  const st = await verify(env, url.searchParams.get('state'), `${prov[0]}-state`);
+  const st = await verifyWeb(env, url.searchParams.get('state'), `${prov[0]}-state`);
   const cookie = new RegExp(`(?:^|;\\s*)${cookieName(prov)}=([A-Za-z0-9_-]+)`).exec(request.headers.get('cookie') || '')?.[1];
   if (!st || !cookie || !sameStr(cookie, st.n)) return page('El enlace ha caducado', `Vuelve a pulsar «Continuar con ${P.name}».`, false);
   if (url.searchParams.get('error')) return page('Inicio cancelado', `No se completó el inicio con ${P.name}. Puedes cerrar esta pestaña.`, false);
@@ -484,9 +525,10 @@ async function oauthBack(env, request, url, prov) {
   if (!u) {
     u = await byEmail(env, email);
     if (u) {
-      // mismo correo ya registrado: si estaba sin verificar se borra la contraseña pendiente para evitar pre-hijacking
+      // mismo correo ya registrado: si estaba sin verificar se borra la contraseña pendiente y se cierran sus
+      // sesiones (token_ver + 1), para que quien la creó sin probar que el correo era suyo no se quede dentro
       if (u.verificado) await run(env, `UPDATE usuarios SET ${prov} = ?, verificado = 1 WHERE id = ?`, g.id, u.id);
-      else await run(env, `UPDATE usuarios SET ${prov} = ?, hash = NULL, verificado = 1 WHERE id = ?`, g.id, u.id);
+      else await run(env, `UPDATE usuarios SET ${prov} = ?, hash = NULL, verificado = 1, token_ver = token_ver + 1 WHERE id = ?`, g.id, u.id);
     } else {
       await run(env, `INSERT INTO usuarios (id, email, hash, ${prov}, verificado, creado) VALUES (?, ?, NULL, ?, 1, ?)`, crypto.randomUUID(), email, g.id, now());
     }
@@ -504,14 +546,41 @@ async function oauthBack(env, request, url, prov) {
   return new Response(null, { status: 302, headers: { location: `${origin(env, request)}/cuenta.html#sesion=${await webToken(env, u)}`, 'cache-control': 'no-store', 'set-cookie': clear } });
 }
 
+// ---------- códigos de acceso ----------
+// Nuevos: TZ-XXXXX-XXXXX-XXXXX-XXXXX (100 bits al azar), creados por el servidor desde el panel de admin. En la base solo
+// se guarda su huella (SHA-256), así que ni quien lea la base puede sacar los códigos. Antiguos: firmados con la llave
+// de licencias (eyJ…) por scripts/codigo-acceso.mjs o la antigua página codigos.html (ya retirada); se siguen aceptando.
+const CODE_ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 32 signos, sin 0/O ni 1/I
+const VIDA_MS = Date.UTC(2100, 0, 1); // «de por vida» (la app lo muestra así)
+const UID_CODIGO_RE = /^codigo-[A-Za-z0-9-]{8,64}$/;
+const codeCanon = (c) => { const s = String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); return /^TZ[A-Z2-9]{20}$/.test(s) ? s : ''; };
+const codeHash = (canon) => sha(`tz-codigo:${canon}`);
+function newAccessCode() {
+  const s = Array.from(crypto.getRandomValues(new Uint8Array(20)), (b) => CODE_ABC[b & 31]).join('');
+  return `TZ-${s.slice(0, 5)}-${s.slice(5, 10)}-${s.slice(10, 15)}-${s.slice(15)}`;
+}
+// { uid, email, until } del código, o null si no es un código de acceso
+async function accessCode(env, raw) {
+  const canon = codeCanon(raw);
+  if (canon) {
+    const c = await one(env, 'SELECT * FROM codigos_acceso WHERE hash = ?', await codeHash(canon));
+    return c ? { uid: c.uid, email: c.email, until: Number(c.hasta) || 0 } : null;
+  }
+  const d = await verify(env, String(raw || '').replace(/\s+/g, ''), 'app');
+  if (!d || d.plan !== 'pro' || d.src !== 'codigo' || !UID_CODIGO_RE.test(String(d.uid || ''))) return null;
+  return { uid: d.uid, email: cleanEmail(d.sub), until: Number(d.until) || Number(d.exp) * 1000 };
+}
+
 // ---------- rutas ----------
-async function auth(env, request) {
+async function auth(env, request, withToken = false) {
   const m = /^Bearer (.+)$/.exec(request.headers.get('authorization') || '');
-  const d = m && (await verify(env, m[1], 'web'));
+  const d = m && (await verifyWeb(env, m[1], 'web'));
   const u = d && (await byId(env, d.uid));
   if (!u || Number(d.tv || 0) !== Number(u.token_ver || 0)) fail(401, 'Tu sesión ha caducado. Vuelve a entrar.');
-  return u;
+  return withToken ? { u, d } : u;
 }
+// Poner la primera contraseña a una cuenta de Google o Discord solo con una sesión recién abierta
+const FRESH_LOGIN_S = 15 * 60;
 
 // ---------- panel de admin ----------
 // Administradores: variable ADMIN_EMAILS (correos separados por comas) y la cuenta con el correo confirmado.
@@ -567,9 +636,14 @@ async function ttsTrend(env) {
   trendCache = { t: now(), list: rows.map((r) => ({ id: r.voz, n: Number(r.n) || 0 })) };
   return trendCache.list;
 }
+// La licencia tiene que ser de una cuenta que existe y que tiene VIP AHORA (un código de acceso suelto o una cuenta a
+// la que se le quitó el VIP ya no gastan voces, aunque su licencia firmada aún no haya caducado).
 async function ttsUser(env, body) {
   const d = await verify(env, body.licencia, 'app');
   if (!d?.uid || d.plan !== 'pro') fail(401, 'Vuelve a iniciar sesión para usar las voces en la nube.');
+  const u = await byId(env, d.uid);
+  if (!u) fail(401, 'Vuelve a iniciar sesión para usar las voces en la nube.');
+  if (!isPro(u)) fail(402, 'Tu VIP ha terminado. Renuévalo en la web de TikZone.');
   return d;
 }
 const ttsGet = async (env, k) => Number((await one(env, 'SELECT n FROM tts_uso WHERE k = ?', k))?.n) || 0;
@@ -612,7 +686,7 @@ const routes = {
     if (!ttsOn(env)) return { voces: [], tendencia: [] };
     return { voces: await azureVoices(env), tendencia: await ttsTrend(env) };
   },
-  'GET /api/salud': async (env) => ({ ok: await keys(env).then(() => true, () => false), paypal: !!(env.PAYPAL_CLIENT_ID && env.PAYPAL_SECRET && await planOrEmpty(env)), google: googleOn(env), discord: discordOn(env), correo: mailOn(env) }),
+  'GET /api/salud': async (env) => ({ ok: await keys(env).then(() => true, () => false), llaveWeb: !!webSecret(env), paypal: !!(env.PAYPAL_CLIENT_ID && env.PAYPAL_SECRET && await planOrEmpty(env)), google: googleOn(env), discord: discordOn(env), correo: mailOn(env) }),
   // Solo datos públicos: el Client ID de PayPal es público por diseño; los secretos nunca salen
   'GET /api/config': async (env) => ({ paypalClientId: env.PAYPAL_CLIENT_ID || '', paypalPlanId: await planOrEmpty(env), paypalEnv: env.PAYPAL_ENV === 'live' ? 'live' : 'sandbox', price: PRICE, google: googleOn(env), discord: discordOn(env), registro: true, codigoCorreo: mailOn(env), soporte: SUPPORT_URL }),
 
@@ -710,6 +784,50 @@ const routes = {
     return { licencia: await appLicense(env, u), cuenta: status(u) };
   },
 
+  // Código de acceso (scripts/codigo-acceso.mjs o el panel de códigos): la app lo canjea aquí la primera vez. El código
+  // se convierte en VIP regalado de la cuenta de ese correo (se crea vacía si no existe) y desde ese momento la app
+  // funciona como una cuenta normal: licencia de 3 días que se renueva y se pierde si un admin quita el VIP.
+  // Cada código vale UNA vez: después solo lo vuelve a aceptar el mismo equipo que lo canjeó (reinstalar la app).
+  'POST /api/canjear': async (env, { body, ip }) => {
+    if (await limited(env, `canje:${ip}`, 10, 10 * 60e3)) fail(429, 'Demasiados intentos. Espera unos minutos.');
+    const email = cleanEmail(body.email);
+    const d = await accessCode(env, body.codigo);
+    if (!d) fail(400, 'Código no válido o caducado.');
+    if (d.email !== email) fail(400, 'Este código es de otro correo.');
+    const until = d.until;
+    if (!(until > now())) fail(400, 'Código no válido o caducado.');
+    const reqDid = DEVICE_RE.test(String(body.deviceId || '')) ? await sha(String(body.deviceId)) : '';
+    const usado = await one(env, 'SELECT * FROM codigos_canjeados WHERE uid = ?', d.uid);
+    let u;
+    if (usado) {
+      if (usado.user_id === 'anulado') fail(403, 'Este código fue anulado. Pide uno nuevo en el Discord de TikZone.');
+      u = await byId(env, usado.user_id);
+      // el mismo equipo que lo canjeó puede volver a entrar con él (por ejemplo, tras reinstalar); nadie más
+      if (!u || !reqDid || u.device_id !== reqDid) {
+        fail(409, `Este código ya se usó. Entra con «Continuar con Discord» o «Continuar con Google» usando ${email}.`);
+      }
+    } else {
+      u = await byEmail(env, email);
+      if (!u) {
+        await run(env, 'INSERT OR IGNORE INTO usuarios (id, email, hash, verificado, creado) VALUES (?, ?, NULL, 0, ?)', crypto.randomUUID(), email, now());
+        u = await byEmail(env, email);
+      }
+      // primero se marca como usado (clave única): si dos lo canjean a la vez, solo uno gana
+      try {
+        await run(env, 'INSERT INTO codigos_canjeados (uid, email, user_id, t) VALUES (?, ?, ?, ?)', d.uid, email, u.id, now());
+      } catch { fail(409, `Este código ya se usó. Entra con «Continuar con Discord» o «Continuar con Google» usando ${email}.`); }
+      const hasta = Math.max(Number(u.vip_hasta) || 0, until);
+      const regaloHasta = Math.max(Number(u.regalo_hasta) || 0, until);
+      const src = isPro(u) && u.vip_src === 'paypal' ? 'paypal' : 'regalo';
+      await run(env, 'UPDATE usuarios SET vip_hasta = ?, regalo_hasta = ?, vip_src = ? WHERE id = ?', hasta, regaloHasta, src, u.id);
+      await run(env, 'INSERT INTO regalos (email, dias, hasta, admin, nota, t) VALUES (?, ?, ?, ?, ?, ?)', email, Math.max(0, Math.round((until - now()) / DAY)), hasta, 'código de acceso', 'Código canjeado en la app', now());
+      u = await byId(env, u.id);
+    }
+    if (!isPro(u)) noVip();
+    u = await bindDevice(env, u, body.deviceId);
+    return { licencia: await appLicense(env, u), cuenta: status(u) };
+  },
+
   // La app pregunta aquí (cada 2 s) si el usuario ya terminó de entrar con Google o Discord en el navegador
   'POST /api/google/app': async (env, { body, ip }) => {
     if (await limited(env, `gapp:${ip}`, 120, 60e3)) fail(429, 'Demasiados intentos.');
@@ -756,8 +874,13 @@ const routes = {
   // Cambiar la contraseña con la sesión abierta (por ejemplo, tras recibir una temporal del soporte).
   'POST /api/cambiar-clave': async (env, { request, body, ip }) => {
     if (await limited(env, `chg:${ip}`, 10, 10 * 60e3)) fail(429, 'Demasiados intentos. Prueba más tarde.');
-    const u = await auth(env, request);
+    const { u, d } = await auth(env, request, true);
     if (u.hash && !(await checkPassword(body.actual, u.hash))) fail(400, 'La contraseña actual no es correcta.');
+    // sin contraseña no hay nada que comprobar: se pide haber entrado hace poco, para que una sesión vieja o robada
+    // no pueda ponerle una contraseña a la cuenta y quedársela
+    if (!u.hash && !(Number(d.iat) > Math.floor(now() / 1000) - FRESH_LOGIN_S)) {
+      fail(403, `Por seguridad, vuelve a entrar con ${otherLogin(u) || 'tu cuenta'} y pon la contraseña en los 15 minutos siguientes.`);
+    }
     const pw = checkNewPassword(body.password);
     if (String(body.password2 ?? '') !== pw) fail(400, 'Las contraseñas no coinciden.');
     await run(env, 'UPDATE usuarios SET hash = ?, token_ver = token_ver + 1 WHERE id = ?', await hashPassword(pw), u.id);
@@ -836,6 +959,67 @@ const routes = {
     const v = await byId(env, u.id);
     // avisoPaypal: la suscripción seguía activa y no se pudo cancelar desde aquí (hay que hacerlo a mano en PayPal)
     return { usuario: adminRow(v), paypalCancelada: cancelada, avisoPaypal: wasPaypal && !cancelada };
+  },
+
+  // Crea un código de acceso para un correo (para quien no tiene Discord ni Google). El código se enseña UNA vez al admin;
+  // en la base solo queda su huella. Vale una vez y en un solo PC, y se puede anular desde la lista.
+  'POST /api/admin/crear-codigo': async (env, { request, body }) => {
+    const a = await admin(env, request);
+    const email = cleanEmail(body.email);
+    if (!EMAIL_RE.test(email)) fail(400, 'Escribe un correo válido.');
+    const vida = body.dias === 'vida';
+    const dias = Math.round(Number(body.dias));
+    if (!vida && !(dias >= 1 && dias <= 3650)) fail(400, 'Elige cuánto tiempo de VIP da el código.');
+    const hasta = vida ? VIDA_MS : now() + dias * DAY;
+    const codigo = newAccessCode();
+    const uid = `codigo-${crypto.randomUUID()}`;
+    const nota = String(body.nota || '').trim().slice(0, 80) || null;
+    await run(env, 'INSERT INTO codigos_acceso (hash, uid, email, hasta, fin, admin, nota, creado) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      await codeHash(codeCanon(codigo)), uid, email, hasta, codigo.slice(-4), a.email, nota, now());
+    return { codigo, uid, email, hasta, vida };
+  },
+
+  // Últimos códigos creados en el panel, con su estado (sin usar, usado o anulado). El código entero no se puede ver.
+  'GET /api/admin/codigos': async (env, { request }) => {
+    await admin(env, request);
+    const r = await env.DB.prepare(`SELECT ca.uid, ca.email, ca.hasta, ca.fin, ca.nota, ca.creado, ca.admin, cc.user_id, cc.t AS usado_t
+      FROM codigos_acceso ca LEFT JOIN codigos_canjeados cc ON cc.uid = ca.uid ORDER BY ca.creado DESC LIMIT 30`).all();
+    return {
+      codigos: (r.results || []).map((c) => ({
+        uid: c.uid, email: c.email, hasta: Number(c.hasta), fin: c.fin, nota: c.nota || '', creado: Number(c.creado), admin: c.admin,
+        estado: !c.user_id ? 'sin-usar' : c.user_id === 'anulado' ? 'anulado' : 'usado', usado: Number(c.usado_t) || null,
+      })),
+    };
+  },
+
+  // Anula un código de acceso que se filtró. Si aún no se había usado, ya no se puede canjear. Si ya se usó, también
+  // se quita el VIP regalado a esa cuenta (como «Quitar VIP»; la app lo pierde al renovar, como mucho en 3 días).
+  'POST /api/admin/anular-codigo': async (env, { request, body }) => {
+    const a = await admin(env, request);
+    let d = null;
+    if (body.uid) {
+      // desde la lista de códigos creados en el panel
+      const c = UID_CODIGO_RE.test(String(body.uid)) && (await one(env, 'SELECT * FROM codigos_acceso WHERE uid = ?', String(body.uid)));
+      d = c ? { uid: c.uid, email: c.email } : null;
+    } else {
+      // un código antiguo caducado no hace falta anularlo: ya no vale; verify() lo trata igual que uno inválido
+      d = await accessCode(env, body.codigo).catch(() => null);
+    }
+    if (!d) fail(400, 'Eso no es un código de acceso válido (o ya caducó).');
+    const email = d.email;
+    const usado = await one(env, 'SELECT * FROM codigos_canjeados WHERE uid = ?', d.uid);
+    if (usado?.user_id === 'anulado') return { email, yaAnulado: true };
+    if (!usado) {
+      await run(env, 'INSERT OR IGNORE INTO codigos_canjeados (uid, email, user_id, t) VALUES (?, ?, ?, ?)', d.uid, email, 'anulado', now());
+    } else {
+      await run(env, 'UPDATE codigos_canjeados SET user_id = ? WHERE uid = ?', 'anulado', d.uid);
+      const u = await byId(env, usado.user_id);
+      // solo se quita el VIP regalado: si esa cuenta paga con PayPal, su suscripción sigue
+      if (u && u.vip_src !== 'paypal') await run(env, 'UPDATE usuarios SET vip_hasta = ?, regalo_hasta = 0, vip_src = NULL WHERE id = ?', Math.min(Number(u.vip_hasta) || 0, now()), u.id);
+      else if (u) await run(env, 'UPDATE usuarios SET regalo_hasta = 0 WHERE id = ?', u.id);
+    }
+    await run(env, 'INSERT INTO regalos (email, dias, hasta, admin, nota, t) VALUES (?, 0, ?, ?, ?, ?)', email, now(), a.email, 'Código de acceso anulado', now());
+    return { email, yaUsado: !!usado };
   },
 
   // Olvidó la contraseña (ticket en Discord): pone una temporal y cierra sus sesiones. El admin se la pasa

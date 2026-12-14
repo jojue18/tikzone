@@ -69,6 +69,43 @@
     </section>
 
     <section class="card adm-card">
+      <span class="idx mono">Códigos de acceso</span>
+      <h2 class="adm-h2">Crear un código</h2>
+      <form id="form-codigo" novalidate>
+        <label>Correo de quien lo usará<input type="email" name="email" autocomplete="off" required placeholder="correo@del-usuario.com" /></label>
+        <div class="lbl">Tiempo de VIP</div>
+        <div class="seg seg4" role="radiogroup" id="dur-codigo">
+          <button type="button" data-d="30" role="radio" class="on" aria-checked="true">1 mes</button>
+          <button type="button" data-d="90" role="radio" aria-checked="false">3 meses</button>
+          <button type="button" data-d="365" role="radio" aria-checked="false">1 año</button>
+          <button type="button" data-d="vida" role="radio" aria-checked="false">De por vida</button>
+        </div>
+        <label>Nota <span class="muted">(opcional, solo la ven los admins)</span><input type="text" name="nota" autocomplete="off" maxlength="80" placeholder="Amigo sin Discord, sorteo…" /></label>
+        <button class="btn primary lg full" type="submit" id="crear-codigo">Crear código de 1 mes</button>
+        <p class="form-msg" id="msg-codigo" role="alert"></p>
+      </form>
+      <div class="result" id="res-codigo" hidden>
+        <p class="res-ok" id="res-codigo-texto"></p>
+        <p class="mono-in" id="codigo-nuevo" style="font-size:16px;letter-spacing:.06em;margin:0 0 12px;user-select:all"></p>
+        <button type="button" class="btn ghost sm" id="copiar-codigo">Copiar mensaje para enviarle</button>
+        <button type="button" class="btn ghost sm" id="txt-codigo">Descargar .txt</button>
+      </div>
+      <p class="fine">El código entero solo se ve ahora: cópialo antes de salir. Vale una sola vez, con ese correo y en un solo PC. Si se filtra, anúlalo en la lista.</p>
+      <div class="tabla" id="lista-codigos" style="margin-top:14px"></div>
+    </section>
+
+    <section class="card adm-card">
+      <span class="idx mono">Códigos de acceso</span>
+      <h2 class="adm-h2">Anular un código pegándolo</h2>
+      <form id="form-anular" novalidate>
+        <label>Código <span class="muted">(pégalo completo: TZ-… o uno antiguo eyJ…)</span><textarea name="codigo" rows="3" autocomplete="off" spellcheck="false" required placeholder="TZ-XXXXX-XXXXX-XXXXX-XXXXX"></textarea></label>
+        <button class="btn ghost lg full bad" type="submit" id="anular">Anular código</button>
+        <p class="form-msg" id="msg-anular" role="alert"></p>
+      </form>
+      <p class="fine">Sirve también para los códigos antiguos firmados. Si se filtró y aún no se usó, ya no se podrá activar. Si ya se usó, esa cuenta pierde el VIP regalado (la app lo nota en 3 días como mucho).</p>
+    </section>
+
+    <section class="card adm-card">
       <div class="res-head">
         <div><span class="idx mono">Usuarios</span><h2 class="adm-h2" id="lista-t">VIP activos</h2></div>
         <input type="search" id="buscar" placeholder="Buscar correo o @TikTok" autocomplete="off" />
@@ -86,12 +123,11 @@
       <span class="idx mono">Historial</span>
       <h2 class="adm-h2">Últimos movimientos</h2>
       <div class="tabla" id="historial"></div>
-      <p class="fine">¿Alguien sin cuenta ni Discord? Usa los <a href="codigos.html">códigos VIP firmados</a> (necesitan tu archivo de llave).</p>
     </section>
   </div>
 </main>
 
 <div class="toast" id="toast" role="status"></div>
-<script src="admin.js?v=6"></script>
+<script src="admin.js?v=7"></script>
 </body>
 </html>

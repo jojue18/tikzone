@@ -1,4 +1,4 @@
-/* Panel de administración: admin.html (VIP por correo con la API) y codigos.html (códigos firmados en el navegador). */
+/* Panel de administración: admin.html (VIP por correo y códigos de acceso con la API). */
 .adm { min-height: 100vh; }
 [hidden] { display: none !important; }
 .adm-tag { color: var(--muted); padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; }
