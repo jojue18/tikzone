@@ -60,6 +60,18 @@ Los pasos 1 a 5 los hace el dueño, porque son cuentas y claves.
 
 Cuando todo funcione en Sandbox, repite el paso 5 en **Live** (credenciales Live, `npm.cmd run paypal:plan` con `PAYPAL_ENV=live` y un webhook nuevo) y cambia las variables.
 
+## Obligar a actualizar la app (versión mínima)
+
+La app manda su versión en cada llamada desde la 1.0.13 (cabecera `x-tikzone-version`). Para que las versiones viejas
+no puedan entrar, renovar la licencia ni usar las voces hasta actualizarse:
+
+1. Publica primero la versión que manda la cabecera y espera a que la mayoría se haya actualizado sola.
+2. En Cloudflare añade la variable `MIN_APP_VERSION` (por ejemplo `1.0.13`) y haz **Retry deployment**.
+
+Las apps más viejas reciben «Tu TikZone es una versión antigua…» al entrar (y al renovar, como mucho 3 días
+después). La web y el panel no cambian. Para quitarlo, borra la variable. Nunca pongas una versión que aún
+no esté publicada: nadie podría entrar.
+
 ## En tu PC
 
 - `npm.cmd run prueba:nube`: prueba completa sin internet, con una llave de usar y tirar y con PayPal, Google y Resend falsos.

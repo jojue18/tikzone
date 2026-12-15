@@ -1140,6 +1140,23 @@ const SEC_HEADERS = {
 };
 const json = (code, obj) => new Response(JSON.stringify(obj), { status: code, headers: { ...SEC_HEADERS, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
 
+// Versión mínima de la app. En Cloudflare: variable MIN_APP_VERSION (por ejemplo 1.0.13). Vacía = no se exige.
+// La app manda su versión en la cabecera x-tikzone-version desde la 1.0.13. Las más viejas no la mandan, así que
+// con MIN_APP_VERSION puesta no pueden entrar, renovar la licencia ni usar las voces hasta que se actualicen.
+// Solo afecta a las rutas de la app: la web y el panel siguen igual.
+const APP_ROUTES = new Set(['/api/renovar', '/api/canjear', '/api/google/app', '/api/tiktok', '/api/voces', '/api/voz']);
+const verParts = (v) => { const m = /^(\d{1,4})\.(\d{1,4})\.(\d{1,4})$/.exec(String(v || '').trim()); return m ? m.slice(1).map(Number) : null; };
+const verOlder = (a, b) => { for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] < b[i]; return false; };
+function requireAppVersion(env, request, path, body) {
+  const min = verParts(env.MIN_APP_VERSION);
+  if (!min) return;
+  if (!(APP_ROUTES.has(path) || (path === '/api/entrar' && body.app))) return;
+  const v = verParts(request.headers.get('x-tikzone-version'));
+  if (v && !verOlder(v, min)) return;
+  const need = min.join('.');
+  fail(426, `Tu TikZone es una versión antigua. Ciérrala y ábrela otra vez para que se actualice sola, o descarga la última desde la web. Necesitas la ${need} o más nueva.`, { actualizar: true, minima: need });
+}
+
 export async function handle(request, env) {
   const url = new URL(request.url);
   const ip = request.headers.get('cf-connecting-ip') || 'local';
@@ -1155,6 +1172,7 @@ export async function handle(request, env) {
     let body = {};
     if (raw) { try { body = JSON.parse(raw); } catch { fail(400, 'JSON no válido.'); } }
     if (typeof body !== 'object' || !body) body = {};
+    requireAppVersion(env, request, url.pathname, body);
     if (voz) return await ttsSpeak(env, body, ip); // responde con el audio (mp3), no con JSON
     return json(200, await fn(env, { request, body, raw, ip, url }));
   } catch (e) {
