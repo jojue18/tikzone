@@ -214,7 +214,12 @@ function render(cuenta) {
   $('#acc-email').textContent = cuenta.email;
   const st = $('#acc-status');
   st.className = `status${cuenta.pro ? ' pro' : ''}`;
-  if (cuenta.pro) {
+  const precio = cfg.price ? `${cfg.price.amount} ${cfg.price.currency}` : '';
+  if (cuenta.pro && cuenta.prueba?.enCurso && cuenta.subscription?.state !== 'CANCELLED') {
+    st.textContent = `Prueba gratis activa hasta el ${fmtDate(cuenta.prueba.hasta)}. Ese día PayPal cobra${precio ? ` ${precio}` : ''} el primer mes; si cancelas antes en PayPal, no pagas nada.`;
+  } else if (cuenta.pro && cuenta.prueba?.enCurso) {
+    st.textContent = `Prueba gratis hasta el ${fmtDate(cuenta.prueba.hasta)} (cancelada, no se te cobrará).`;
+  } else if (cuenta.pro) {
     const via = cuenta.source === 'paypal'
       ? (cuenta.subscription?.state === 'CANCELLED' ? 'cancelado, sin más cobros' : 'se renueva cada mes con PayPal')
       : 'regalado por TikZone';
@@ -243,26 +248,42 @@ function loadPayPal() {
     return;
   }
   ppState = 'loading';
+  // el plan depende de la cuenta: con días gratis si aún no usó la prueba
+  api('/api/paypal/plan').catch(() => ({ planId: cfg.paypalPlanId, prueba: false })).then((pl) => showPayPal(pl));
+}
+function showPayPal(pl) {
+  const box = $('#paypal-buttons');
+  const planId = pl.planId || cfg.paypalPlanId;
+  const precio = cfg.price ? `${cfg.price.amount} ${cfg.price.currency}` : '';
+  const nota = $('#pay-prueba');
+  nota.hidden = !pl.prueba;
+  nota.textContent = pl.prueba ? `${pl.dias} días gratis con todo incluido. Luego ${precio} al mes.` : '';
+  $('#pay-info').textContent = pl.prueba
+    ? `Hoy no pagas nada. PayPal cobra el primer mes cuando terminan los ${pl.dias} días; si cancelas antes en PayPal, no se te cobra. Puedes usar tu saldo o una tarjeta.`
+    : 'Paga con PayPal o con tarjeta. El VIP se activa solo en unos segundos.';
+  if (window.paypal?.Buttons) { renderButtons(planId); return; }
   const s = document.createElement('script');
   s.src = `https://www.paypal.com/sdk/js?client-id=${encodeURIComponent(cfg.paypalClientId)}&vault=true&intent=subscription&currency=USD&locale=es_ES`;
-  s.onload = () => {
-    ppState = 'ready';
-    window.paypal.Buttons({
-      style: { shape: 'rect', color: 'gold', layout: 'vertical', label: 'subscribe', height: 48 },
-      createSubscription: (data, actions) => actions.subscription.create({
-        plan_id: cfg.paypalPlanId,
-        custom_id: account.id, // así el servidor sabe de qué cuenta es el pago
-        application_context: { brand_name: 'TikZone', shipping_preference: 'NO_SHIPPING', user_action: 'SUBSCRIBE_NOW' },
-      }),
-      onApprove: (data) => confirmPayment(data.subscriptionID),
-      onError: () => { $('#msg-pago').textContent = 'PayPal no pudo completar el pago. Inténtalo de nuevo.'; },
-      onCancel: () => toast('Pago cancelado'),
-    }).render('#paypal-buttons').catch(() => {
-      $('#msg-pago').textContent = 'No se pudieron mostrar los botones de PayPal. Recarga la página o desactiva el bloqueador.';
-    });
-  };
+  s.onload = () => renderButtons(planId);
   s.onerror = () => { ppState = 'idle'; box.innerHTML = '<div class="pp-off">No se pudo cargar PayPal. Revisa tu conexión o desactiva el bloqueador de anuncios.</div>'; };
   document.head.appendChild(s);
+}
+function renderButtons(planId) {
+  ppState = 'ready';
+  $('#paypal-buttons').innerHTML = '';
+  window.paypal.Buttons({
+    style: { shape: 'rect', color: 'gold', layout: 'vertical', label: 'subscribe', height: 48 },
+    createSubscription: (data, actions) => actions.subscription.create({
+      plan_id: planId,
+      custom_id: account.id, // así el servidor sabe de qué cuenta es el pago
+      application_context: { brand_name: 'TikZone', shipping_preference: 'NO_SHIPPING', user_action: 'SUBSCRIBE_NOW' },
+    }),
+    onApprove: (data) => confirmPayment(data.subscriptionID),
+    onError: () => { $('#msg-pago').textContent = 'PayPal no pudo completar el pago. Inténtalo de nuevo.'; },
+    onCancel: () => toast('Pago cancelado'),
+    }).render('#paypal-buttons').catch(() => {
+    $('#msg-pago').textContent = 'No se pudieron mostrar los botones de PayPal. Recarga la página o desactiva el bloqueador.';
+    });
 }
 
 // PayPal tarda unos segundos en marcar la suscripción como activa: se reintenta y, si no, el aviso
@@ -274,8 +295,10 @@ async function confirmPayment(id) {
   for (let i = 0; i < 8; i++) {
     try {
       const j = await api('/api/paypal/activar', { subscriptionID: id });
-      if (j.cuenta.pro) { msg.textContent = ''; render(j.cuenta); toast('VIP activado'); return; }
+      if (j.cuenta.pro) { msg.textContent = ''; render(j.cuenta); toast(j.cuenta.prueba?.enCurso ? 'Prueba gratis activada' : 'VIP activado'); return; }
     } catch (err) {
+      // la prueba gratis ya se usó: la suscripción se canceló sola; se enseñan los botones del plan normal
+      if (err.data?.pruebaUsada) { msg.className = 'form-msg'; msg.textContent = err.message.replace(/ recarga la página y/, ''); ppState = 'idle'; loadPayPal(); return; }
       if (err.status && err.status !== 404 && err.status < 500) { msg.className = 'form-msg'; msg.textContent = err.message; return; }
     }
     await sleep(3000);

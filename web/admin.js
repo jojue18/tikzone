@@ -42,7 +42,9 @@
   }
 
   // ---------- lista y estadísticas ----------
-  const origen = (u) => (u.source === 'paypal' ? (u.subscription?.state === 'ACTIVE' ? 'PayPal' : 'PayPal (cancelado)') : 'Regalo');
+  const origen = (u) => (u.source === 'paypal'
+    ? (u.prueba?.enCurso ? (u.subscription?.state === 'ACTIVE' ? 'Prueba gratis' : 'Prueba gratis (cancelada)') : u.subscription?.state === 'ACTIVE' ? 'PayPal' : 'PayPal (cancelado)')
+    : 'Regalo');
   const como = (u) => [u.discord && 'Discord', u.google && 'Google', u.password && 'correo'].filter(Boolean).join(' · ') || 'aún no ha entrado';
   const alta = (u) => (u.registrado
     ? (u.creado ? `registrado el ${fmt(u.creado)}` : 'registrado') + (u.confirmado ? '' : ' · correo sin confirmar')
@@ -72,7 +74,8 @@
     $('#n-registrados').textContent = d.registrados;
     $('#n-semana').textContent = d.nuevosSemana ? `+${d.nuevosSemana} esta semana` : '';
     $('#n-activos').textContent = d.activos;
-    $('#n-paypal').textContent = d.paypal;
+    $('#n-paypal').textContent = d.paypal - (d.prueba || 0);
+    $('#n-prueba').textContent = d.prueba ? `+${d.prueba} en prueba gratis` : '';
     $('#n-regalo').textContent = d.activos - d.paypal;
     $('#lista-t').textContent = q ? `Resultados para «${q}»` : TITULO[ver];
     $('#ver').hidden = !!q;
