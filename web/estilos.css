@@ -255,3 +255,5 @@ input:focus { border-color: rgb(var(--accent-rgb) / .7); box-shadow: 0 0 0 3px r
 /* Precio del VIP: llega de /api/precio (app.js). Mientras tanto se guarda su hueco, sin que salte la página. */
 [data-precio-box]:not(.precio-listo) { visibility: hidden; }
 [data-precio-box][hidden] { display: none !important; }
+[data-prueba]:not(.prueba-lista) { display: none !important; }
+.trial-note { margin: 6px 0 14px; font-weight: 600; color: #c4b5fd; }

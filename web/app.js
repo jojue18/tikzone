@@ -26,15 +26,18 @@ try { if (localStorage.getItem('tz-web-token') && $('#nav-cuenta')) { $('#nav-cu
 
 // ---------- precio del VIP ----------
 // El precio solo está en la API (PRICE en api.js). Cada [data-precio] es una plantilla: {n} = cantidad,
-// {m} = moneda, por ejemplo data-precio="{n} {m} al mes". Los [data-precio-box] esperan ocultos hasta tenerlo.
+// {m} = moneda, {d} = días de prueba gratis (TRIAL_DAYS), por ejemplo data-precio="{n} {m} al mes". Los
+// [data-precio-box] esperan ocultos hasta tenerlo. Los [data-prueba] solo se ven si hay prueba gratis.
 if ($('[data-precio]')) {
   fetch('/api/precio').then((r) => (r.ok ? r.json() : Promise.reject())).then((p) => {
     const a = Number(p.amount);
     if (!(a > 0) || !p.currency) throw new Error('precio');
     const n = a.toLocaleString('es', { minimumFractionDigits: Number.isInteger(a) ? 0 : 2, maximumFractionDigits: 2 });
-    $$('[data-precio]').forEach((el) => { el.textContent = el.dataset.precio.replaceAll('{n}', n).replaceAll('{m}', p.currency); });
+    const d = Math.max(0, Math.floor(Number(p.trialDays) || 0));
+    $$('[data-precio]').forEach((el) => { el.textContent = el.dataset.precio.replaceAll('{n}', n).replaceAll('{m}', p.currency).replaceAll('{d}', d); });
     $$('[data-precio-box]').forEach((el) => el.classList.add('precio-listo'));
-  }).catch(() => $$('[data-precio-box]').forEach((el) => { el.hidden = true; }));
+    $$('[data-prueba]').forEach((el) => { if (d > 0) el.classList.add('prueba-lista'); else el.remove(); });
+  }).catch(() => $$('[data-precio-box], [data-prueba]').forEach((el) => { el.hidden = true; }));
 }
 
 // ---------- aparición al hacer scroll ----------

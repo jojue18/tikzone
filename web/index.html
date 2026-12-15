@@ -13,7 +13,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Lilita+One&display=swap" />
-<link rel="stylesheet" href="estilos.css?v=10" />
+<link rel="stylesheet" href="estilos.css?v=11" />
 <link rel="stylesheet" href="portada.css?v=9" />
 </head>
 <body class="portada">
@@ -171,7 +171,7 @@
       <h2 class="display">Empieza en dos minutos</h2>
       <ol class="steps2">
         <li><b>Entra con Discord</b><span>Tu cuenta de TikZone se crea sola, sin contraseñas nuevas.</span></li>
-        <li><b>Activa el VIP</b><span>Con PayPal o tarjeta. Se activa al momento.</span></li>
+        <li><b>Activa el VIP</b><span>Con PayPal o tarjeta. Se activa al momento<span data-prueba data-precio=", y los primeros {d} días son gratis"></span>.</span></li>
         <li><b>Descarga TikZone</b><span>Entra con el mismo Discord, escribe tu usuario de TikTok y elige un juego.</span></li>
       </ol>
     </div>
@@ -179,6 +179,7 @@
       <p class="price-tag">Acceso completo · Sin permanencia</p>
       <p class="plan">TikZone VIP</p>
       <p class="amount2" data-precio-box><sup class="display">$</sup><b class="display" data-precio="{n}">&nbsp;</b><span><span class="per">/ mes</span><small data-precio="{m}, se renueva cada mes">&nbsp;</small></span></p>
+      <p class="trial-note" data-prueba data-precio="Prueba {d} días gratis con todo incluido">&nbsp;</p>
       <ul class="checks">
         <li>Todos los juegos, también los que vienen</li>
         <li>Overlays, alertas de sonido y voz del chat</li>
@@ -187,7 +188,7 @@
       </ul>
       <a class="btn primary lg full" href="cuenta.html">Empezar con Discord</a>
       <a class="btn ghost lg full" href="#" data-descarga>Descargar para Windows</a>
-      <p class="fine">Sin permanencia: cancelas cuando quieras en PayPal. Windows 10 u 11 de 64 bits. <a href="legal.html#reembolsos">Reembolsos</a></p>
+      <p class="fine">Sin permanencia: cancelas cuando quieras en PayPal<span data-prueba data-precio=", y si cancelas durante los {d} días gratis no pagas nada"></span>. Windows 10 u 11 de 64 bits. <a href="legal.html#reembolsos">Reembolsos</a></p>
     </div>
   </div>
 </section>
@@ -205,6 +206,7 @@
       <details><summary>¿Cómo entro?</summary><p>Con tu cuenta de Discord, en la web y en la app. La primera vez se crea tu cuenta de TikZone sola. Tu Discord tiene que tener el correo verificado.</p></details>
       <details><summary>¿Es seguro para mi cuenta de TikTok?</summary><p>TikZone solo lee los regalos, likes y comentarios públicos de tu directo. Nunca te pide la contraseña de TikTok ni publica nada por ti.</p></details>
       <details><summary>¿Cómo pago el VIP?</summary><p>Entra en «Mi cuenta» y pulsa el botón de PayPal. Puedes pagar con tu saldo o con tarjeta de débito o crédito. El VIP se activa solo en unos segundos.</p></details>
+      <details data-prueba><summary>¿Hay prueba gratis?</summary><p data-precio="Sí. La primera vez que activas el VIP tienes {d} días gratis con todo incluido. PayPal cobra {n} {m} el primer mes cuando terminan; si cancelas antes en «Pagos automáticos», no pagas nada. Hay una prueba por cuenta de TikZone y por cuenta de PayPal.">&nbsp;</p></details>
       <details><summary>¿Cómo cancelo?</summary><p>En PayPal, en «Pagos automáticos». No se te vuelve a cobrar y sigues con VIP hasta el final del mes que ya pagaste.</p></details>
       <details><summary>¿Cuántas cuentas de TikTok puedo usar?</summary><p>Una por VIP. Si necesitas cambiarla, escríbenos en Discord.</p></details>
       <details><summary>Tengo un código VIP, ¿dónde lo pongo?</summary><p>En la app, en «Tengo un código VIP». Escribe el correo con el que te lo dimos y pega el código completo.</p></details>
@@ -229,6 +231,6 @@
   </div>
 </footer>
 
-<script src="app.js?v=11"></script>
+<script src="app.js?v=12"></script>
 </body>
 </html>

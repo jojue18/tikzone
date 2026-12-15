@@ -21,6 +21,10 @@
 // Precio del VIP al mes: el ÚNICO sitio donde se cambia. De aquí salen el plan de PayPal (al cambiarlo, el
 // servidor crea solo un plan nuevo con este precio) y todos los textos de precio de la web (/api/precio).
 export const PRICE = { amount: 5, currency: 'USD' };
+// Prueba gratis: días con todo incluido antes del primer cobro (0 = sin prueba). PayPal no cobra nada hasta que
+// terminan; si la persona cancela antes, no paga. Una sola prueba por cuenta y por cuenta de PayPal (tabla pruebas).
+export const TRIAL_DAYS = 7;
+const TRIAL_GRACE_MS = 864e5; // margen tras el fin de la prueba mientras PayPal hace el primer cobro
 const APP_LICENSE_DAYS = 3;
 const WEB_TOKEN_DAYS = 7;
 const GRACE_MS = 2 * 864e5; // margen tras la fecha de cobro por si PayPal tarda
@@ -46,6 +50,8 @@ const SCHEMA = [
   // códigos de acceso ya canjeados (o anulados por un admin): cada código vale UNA vez y queda atado a una cuenta
   'CREATE TABLE IF NOT EXISTS codigos_canjeados (uid TEXT PRIMARY KEY, email TEXT NOT NULL, user_id TEXT NOT NULL, t INTEGER NOT NULL)',
   // códigos de acceso creados por el servidor desde el panel (TZ-XXXXX-…): solo se guarda su huella, nunca el código
+  // pruebas gratis ya usadas, por cuenta de PayPal (payer_id): otra cuenta de TikZone con el mismo PayPal no repite
+  'CREATE TABLE IF NOT EXISTS pruebas (payer TEXT PRIMARY KEY, uid TEXT NOT NULL, sub TEXT NOT NULL, t INTEGER NOT NULL)',
   'CREATE TABLE IF NOT EXISTS codigos_acceso (hash TEXT PRIMARY KEY, uid TEXT UNIQUE NOT NULL, email TEXT NOT NULL, hasta INTEGER NOT NULL, fin TEXT NOT NULL, admin TEXT NOT NULL, nota TEXT, creado INTEGER NOT NULL)',
 ];
 
@@ -190,6 +196,9 @@ async function ensureSchema(env) {
     'token_ver INTEGER NOT NULL DEFAULT 0',
     'regalo_hasta INTEGER NOT NULL DEFAULT 0',
     'sub_bloqueada TEXT',
+    'prueba_usada INTEGER NOT NULL DEFAULT 0', // cuándo empezó su prueba gratis (0 = nunca)
+    'prueba_sub TEXT', // la suscripción con la que la usó
+    'prueba_hasta INTEGER NOT NULL DEFAULT 0', // fin de la prueba (el primer cobro de PayPal)
   ]) {
     try { await env.DB.prepare(`ALTER TABLE usuarios ADD COLUMN ${col}`).run(); } catch { /* ya existe */ }
   }
@@ -226,7 +235,16 @@ const status = (u) => ({
   until: Number(u.vip_hasta) || null,
   source: u.vip_src || null,
   subscription: u.sub_id ? { id: u.sub_id, state: u.sub_estado || null } : null,
+  // prueba gratis: enCurso = ahora mismo es VIP por la prueba (hasta = primer cobro); disponible = aún puede empezarla
+  prueba: {
+    dias: TRIAL_DAYS,
+    disponible: trialFor(u),
+    enCurso: Number(u.prueba_hasta) > now() && u.vip_src === 'paypal',
+    hasta: Number(u.prueba_hasta) || null,
+  },
 });
+// ¿Le toca la prueba gratis? Solo si nunca la usó ni tuvo una suscripción de PayPal.
+const trialFor = (u) => TRIAL_DAYS > 0 && !Number(u.prueba_usada) && !u.sub_id;
 function webToken(env, u) {
   const t = Math.floor(now() / 1000);
   return signWeb(env, { sub: u.email, uid: u.id, tv: Number(u.token_ver) || 0, aud: 'web', iat: t, exp: t + WEB_TOKEN_DAYS * 86400 });
@@ -248,7 +266,8 @@ function appLicense(env, u) {
     exp,
   });
 }
-const noVip = () => fail(402, `Tu cuenta no tiene VIP activo. Actívalo en la web de TikZone (${PRICE.amount} ${PRICE.currency}/mes) y vuelve a entrar.`);
+const precioTexto = (u) => (u && trialFor(u) ? `${TRIAL_DAYS} días gratis, luego ${PRICE.amount} ${PRICE.currency}/mes` : `${PRICE.amount} ${PRICE.currency}/mes`);
+const noVip = (u) => fail(402, `Tu cuenta no tiene VIP activo. Actívalo en la web de TikZone (${precioTexto(u)}) y vuelve a entrar.`);
 
 // ---------- correos (Resend con dominio propio, o Brevo gratis sin dominio) ----------
 const mailOn = (env) => !!(env.RESEND_API_KEY || env.BREVO_API_KEY);
@@ -348,45 +367,69 @@ async function cancelSub(env, subId, reason) {
 // lo mismo que PRICE; si no, se ignora, para no cobrar nunca un precio distinto del que enseña la web.
 const planPrefix = (env) => `paypal_plan_${env.PAYPAL_ENV === 'live' ? 'live' : 'sandbox'}_${String(env.PAYPAL_CLIENT_ID || '').slice(0, 12)}`;
 const samePrice = (p) => !!p && Number(p.value) === PRICE.amount && p.currency_code === PRICE.currency;
-let planCache = { k: '', v: '' };
-async function planId(env) {
+// ¿El plan de PayPal es el que toca? Activo, cobra PRICE al mes y, con prueba, empieza con TRIAL_DAYS días gratis;
+// sin prueba, no tiene ningún tramo de prueba.
+function planMatches(data, prueba) {
+  if (data?.status !== 'ACTIVE') return false;
+  const cycles = data.billing_cycles || [];
+  const regular = cycles.find((c) => c.tenure_type === 'REGULAR');
+  if (!samePrice(regular?.pricing_scheme?.fixed_price)) return false;
+  const trials = cycles.filter((c) => c.tenure_type === 'TRIAL');
+  if (!prueba) return trials.length === 0;
+  const t = trials[0];
+  const free = !t?.pricing_scheme?.fixed_price || Number(t.pricing_scheme.fixed_price.value) === 0;
+  return trials.length === 1 && free && t.frequency?.interval_unit === 'DAY' && Number(t.frequency?.interval_count) === TRIAL_DAYS && Number(t.total_cycles) === 1;
+}
+const planCache = {};
+// prueba=true: el plan con TRIAL_DAYS días gratis (para quien aún no la usó); si no, el de siempre.
+// PAYPAL_PLAN_ID / PAYPAL_PLAN_PRUEBA_ID fijan planes hechos a mano, pero solo si coinciden (planMatches).
+async function planId(env, prueba = false) {
   if (!env.PAYPAL_CLIENT_ID || !env.PAYPAL_SECRET) return '';
-  const k = `${planPrefix(env)}_${PRICE.amount}${PRICE.currency}`;
-  const ck = `${k}|${env.PAYPAL_PLAN_ID || ''}`;
-  if (planCache.k === ck) return planCache.v;
-  if (env.PAYPAL_PLAN_ID) {
-    const r = await paypal(env, `/v1/billing/plans/${encodeURIComponent(env.PAYPAL_PLAN_ID)}`).catch(() => null);
+  prueba = prueba && TRIAL_DAYS > 0;
+  const k = `${planPrefix(env)}_${PRICE.amount}${PRICE.currency}${prueba ? `_prueba${TRIAL_DAYS}d` : ''}`;
+  const fixed = prueba ? env.PAYPAL_PLAN_PRUEBA_ID : env.PAYPAL_PLAN_ID;
+  const ck = `${k}|${fixed || ''}`;
+  if (planCache[prueba]?.k === ck) return planCache[prueba].v;
+  if (fixed) {
+    const r = await paypal(env, `/v1/billing/plans/${encodeURIComponent(fixed)}`).catch(() => null);
     if (!r?.ok) return ''; // PayPal no responde: se vuelve a intentar en la próxima petición
-    const regular = (r.data?.billing_cycles || []).find((c) => c.tenure_type === 'REGULAR');
-    if (r.data?.status === 'ACTIVE' && samePrice(regular?.pricing_scheme?.fixed_price)) {
-      planCache = { k: ck, v: env.PAYPAL_PLAN_ID };
-      return env.PAYPAL_PLAN_ID;
+    if (planMatches(r.data, prueba)) {
+      planCache[prueba] = { k: ck, v: fixed };
+      return fixed;
     }
-    console.warn('PAYPAL_PLAN_ID no está activo o no cobra', PRICE.amount, PRICE.currency, '- se usa el plan automático');
+    console.warn(prueba ? 'PAYPAL_PLAN_PRUEBA_ID' : 'PAYPAL_PLAN_ID', 'no está activo o no cobra', PRICE.amount, PRICE.currency, prueba ? `con ${TRIAL_DAYS} días gratis` : 'sin prueba', '- se usa el plan automático');
   }
   const saved = (await one(env, 'SELECT v FROM ajustes WHERE k = ?', k))?.v;
-  if (saved) { planCache = { k: ck, v: saved }; return saved; }
+  if (saved) { planCache[prueba] = { k: ck, v: saved }; return saved; }
   const prod = await paypal(env, '/v1/catalogs/products', { method: 'POST', body: { name: 'TikZone VIP', description: 'Juegos 3D interactivos para TikTok LIVE', type: 'SERVICE', category: 'SOFTWARE' } });
   if (!prod.data?.id) return '';
+  const regular = { frequency: { interval_unit: 'MONTH', interval_count: 1 }, tenure_type: 'REGULAR', sequence: prueba ? 2 : 1, total_cycles: 0, pricing_scheme: { fixed_price: { value: String(PRICE.amount), currency_code: PRICE.currency } } };
+  // tramo de prueba sin pricing_scheme = gratis (así lo pide PayPal)
+  const trial = { frequency: { interval_unit: 'DAY', interval_count: TRIAL_DAYS }, tenure_type: 'TRIAL', sequence: 1, total_cycles: 1 };
   const plan = await paypal(env, '/v1/billing/plans', { method: 'POST', body: {
-    product_id: prod.data.id, name: 'TikZone VIP mensual', description: `TikZone Pro - ${PRICE.amount} ${PRICE.currency} al mes, cancela cuando quieras`, status: 'ACTIVE',
-    billing_cycles: [{ frequency: { interval_unit: 'MONTH', interval_count: 1 }, tenure_type: 'REGULAR', sequence: 1, total_cycles: 0, pricing_scheme: { fixed_price: { value: String(PRICE.amount), currency_code: PRICE.currency } } }],
+    product_id: prod.data.id,
+    name: prueba ? `TikZone VIP mensual (${TRIAL_DAYS} días gratis)` : 'TikZone VIP mensual',
+    description: prueba
+      ? `TikZone Pro - ${TRIAL_DAYS} días gratis, luego ${PRICE.amount} ${PRICE.currency} al mes, cancela cuando quieras`
+      : `TikZone Pro - ${PRICE.amount} ${PRICE.currency} al mes, cancela cuando quieras`,
+    status: 'ACTIVE',
+    billing_cycles: prueba ? [trial, regular] : [regular],
     payment_preferences: { auto_bill_outstanding: true, setup_fee_failure_action: 'CANCEL', payment_failure_threshold: 2 },
   } });
   if (!plan.data?.id) return '';
   await run(env, 'INSERT OR IGNORE INTO ajustes (k, v) VALUES (?, ?)', k, plan.data.id);
   const v = (await one(env, 'SELECT v FROM ajustes WHERE k = ?', k))?.v || plan.data.id; // si dos lo crearon a la vez, gana el primero
-  planCache = { k: ck, v };
+  planCache[prueba] = { k: ck, v };
   return v;
 }
-const planOrEmpty = (env) => planId(env).catch(() => '');
+const planOrEmpty = (env, prueba = false) => planId(env, prueba).catch(() => '');
 
 // ¿Es un plan de TikZone de un precio anterior (creado por el servidor o puesto en PAYPAL_PLAN_ID)?
 // Solo cuenta para suscripciones que ya estaban registradas: así siguen renovando con su precio, pero nadie
 // puede suscribirse ahora a un plan viejo más barato.
 async function oldPlan(env, id) {
   if (!id) return false;
-  if (id === env.PAYPAL_PLAN_ID) return true;
+  if (id === env.PAYPAL_PLAN_ID || id === env.PAYPAL_PLAN_PRUEBA_ID) return true;
   const p = planPrefix(env);
   return !!(await one(env, 'SELECT 1 AS x FROM ajustes WHERE substr(k, 1, ?) = ? AND v = ?', p.length, p, id));
 }
@@ -400,8 +443,9 @@ async function syncSubscription(env, subId, expectUid) {
   const s = r.data;
   const plan = await planId(env);
   if (!plan) fail(503, 'No se pudo verificar el plan de PayPal.');
+  const planPrueba = TRIAL_DAYS > 0 ? await planId(env, true) : '';
   const owner = (await one(env, 'SELECT uid FROM subs WHERE id = ?', subId))?.uid || null;
-  if (s.plan_id !== plan && !(owner && await oldPlan(env, s.plan_id))) fail(400, 'La suscripción no es de TikZone VIP.');
+  if (s.plan_id !== plan && !(planPrueba && s.plan_id === planPrueba) && !(owner && await oldPlan(env, s.plan_id))) fail(400, 'La suscripción no es de TikZone VIP.');
   const uid = s.custom_id || owner;
   if (expectUid && uid !== expectUid) fail(403, 'Esa suscripción pertenece a otra cuenta.');
   if (owner && owner !== uid) fail(403, 'Esa suscripción pertenece a otra cuenta.');
@@ -416,6 +460,44 @@ async function syncSubscription(env, subId, expectUid) {
   let hasta = Number(u.vip_hasta) || 0;
   let src = u.vip_src || null;
   const reg = Number(u.regalo_hasta) || 0;
+  // ¿Suscripción con días gratis? (el plan tiene un tramo TRIAL). Mientras dure no hay ningún pago.
+  const execs = s.billing_info?.cycle_executions || [];
+  const trialExec = execs.find((c) => c.tenure_type === 'TRIAL');
+  const conPrueba = !!trialExec || (!!planPrueba && s.plan_id === planPrueba);
+  // un «pago» de 0 durante la prueba no cuenta como pago
+  const paid = !!last && Number(s.billing_info?.last_payment?.amount?.value ?? 1) > 0;
+  // La prueba dura TRIAL_DAYS desde que empezó (no se fía solo de next_billing_time, que tras un cobro fallido
+  // pasa a la fecha del reintento) y se acaba al primer cobro fallido.
+  const inicio = Number(u.prueba_usada) && u.prueba_sub === subId ? Number(u.prueba_usada) : (Date.parse(s.start_time || '') || now());
+  const finPrueba = Math.min(next || Infinity, inicio + TRIAL_DAYS * 864e5);
+  const enPrueba = conPrueba && !paid && failed === 0 && finPrueba > now();
+  if (conPrueba && !paid && st === 'ACTIVE') {
+    // Una prueba por cuenta de TikZone y por cuenta de PayPal. Si ya la usó, se cancela esta suscripción
+    // (no le cobramos sin avisar) y la web le ofrece el plan normal.
+    const payer = String(s.subscriber?.payer_id || '');
+    const otraCuenta = payer ? (await one(env, 'SELECT uid FROM pruebas WHERE payer = ?', payer))?.uid : null;
+    const repetida = (Number(u.prueba_usada) && u.prueba_sub !== subId) || (otraCuenta && otraCuenta !== u.id) || (!Number(u.prueba_usada) && u.sub_id && u.sub_id !== subId);
+    if (repetida) {
+      const cancelada = await cancelSub(env, subId, 'La prueba gratis ya se usó');
+      await run(env, 'UPDATE usuarios SET prueba_usada = CASE WHEN prueba_usada > 0 THEN prueba_usada ELSE ? END, sub_bloqueada = ?, sub_estado = ? WHERE id = ?',
+        now(), subId, cancelada ? 'CANCELLED' : st, u.id);
+      fail(409, 'Tu cuenta o tu cuenta de PayPal ya usó la prueba gratis. Cancelamos esa suscripción para que no se te cobre: recarga la página y activa el VIP sin prueba.', { pruebaUsada: true });
+    }
+    if (enPrueba) {
+      if (!Number(u.prueba_usada)) await run(env, 'UPDATE usuarios SET prueba_usada = ?, prueba_sub = ? WHERE id = ?', inicio, subId, u.id);
+      if (payer) await run(env, 'INSERT OR IGNORE INTO pruebas (payer, uid, sub, t) VALUES (?, ?, ?, ?)', payer, u.id, subId, now());
+      // VIP hasta el primer cobro (fin de la prueba) y un día de margen; el cobro, al llegar, alarga como siempre
+      const fin = finPrueba + TRIAL_GRACE_MS;
+      await run(env, 'UPDATE usuarios SET vip_hasta = ?, vip_src = ?, prueba_hasta = ?, sub_id = ?, sub_estado = ? WHERE id = ?',
+        Math.max(hasta, reg, fin), 'paypal', finPrueba, subId, st, u.id);
+      return byId(env, u.id);
+    }
+    // terminó la prueba y aún no hay ningún pago (PayPal reintenta el cobro): no se alarga más el VIP
+    await run(env, 'UPDATE usuarios SET sub_id = ?, sub_estado = ? WHERE id = ?', subId, st, u.id);
+    return byId(env, u.id);
+  }
+  // ya pagó el primer mes: la prueba terminó
+  if (conPrueba && paid && Number(u.prueba_hasta) > now()) await run(env, 'UPDATE usuarios SET prueba_hasta = ? WHERE id = ?', now(), u.id);
   if (st === 'ACTIVE' && failed < 2) {
     // pagado hasta el próximo cobro (+ margen); si PayPal aún no da la fecha, un mes desde el último pago
     hasta = Math.max(hasta, reg, next ? next + GRACE_MS : (last || now()) + 31 * 864e5);
@@ -715,7 +797,7 @@ const routes = {
   },
   'GET /api/salud': async (env) => ({ ok: await keys(env).then(() => true, () => false), llaveWeb: !!webSecret(env), paypal: !!(env.PAYPAL_CLIENT_ID && env.PAYPAL_SECRET && await planOrEmpty(env)), google: googleOn(env), discord: discordOn(env), correo: mailOn(env) }),
   // Precio del VIP para los textos de la web (sale de PRICE, sin base de datos ni PayPal)
-  'GET /api/precio': async () => PRICE,
+  'GET /api/precio': async () => ({ ...PRICE, trialDays: TRIAL_DAYS }),
   // Solo datos públicos: el Client ID de PayPal es público por diseño; los secretos nunca salen
   'GET /api/config': async (env) => ({ paypalClientId: env.PAYPAL_CLIENT_ID || '', paypalPlanId: await planOrEmpty(env), paypalEnv: env.PAYPAL_ENV === 'live' ? 'live' : 'sandbox', price: PRICE, google: googleOn(env), discord: discordOn(env), registro: true, codigoCorreo: mailOn(env), soporte: SUPPORT_URL }),
 
@@ -791,7 +873,7 @@ const routes = {
       fail(403, 'Confirma tu correo: te enviamos un código de 6 dígitos.', { verificar: true, ...extra });
     }
     if (body.app) {
-      if (!isPro(u)) noVip();
+      if (!isPro(u)) noVip(u);
       u = await bindDevice(env, u, body.deviceId);
       return { licencia: await appLicense(env, u), cuenta: status(u) };
     }
@@ -852,7 +934,7 @@ const routes = {
       await run(env, 'INSERT INTO regalos (email, dias, hasta, admin, nota, t) VALUES (?, ?, ?, ?, ?, ?)', email, Math.max(0, Math.round((until - now()) / DAY)), hasta, 'código de acceso', 'Código canjeado en la app', now());
       u = await byId(env, u.id);
     }
-    if (!isPro(u)) noVip();
+    if (!isPro(u)) noVip(u);
     u = await bindDevice(env, u, body.deviceId);
     return { licencia: await appLicense(env, u), cuenta: status(u) };
   },
@@ -867,7 +949,7 @@ const routes = {
     await run(env, 'DELETE FROM enlaces WHERE sid = ? OR expira < ?', sid, now());
     let u = await byId(env, e.uid);
     if (!u) fail(401, 'No se encontró la cuenta.');
-    if (!isPro(u)) fail(402, `Tu cuenta (${u.email}) no tiene VIP activo. Actívalo en la web de TikZone y vuelve a entrar.`);
+    if (!isPro(u)) fail(402, `Tu cuenta (${u.email}) no tiene VIP activo. Actívalo en la web de TikZone (${precioTexto(u)}) y vuelve a entrar.`);
     u = await bindDevice(env, u, body.deviceId);
     return { licencia: await appLicense(env, u), cuenta: status(u) };
   },
@@ -941,12 +1023,12 @@ const routes = {
           : await page('SELECT * FROM usuarios WHERE vip_hasta > ? ORDER BY vip_hasta ASC', t);
     const list = rows.results || [];
     const hist = await env.DB.prepare('SELECT email, dias, hasta, admin, nota, t FROM regalos ORDER BY id DESC LIMIT 30').all();
-    const tot = await one(env, 'SELECT COUNT(*) AS n, SUM(CASE WHEN vip_src = ? THEN 1 ELSE 0 END) AS pp FROM usuarios WHERE vip_hasta > ?', 'paypal', t);
+    const tot = await one(env, 'SELECT COUNT(*) AS n, SUM(CASE WHEN vip_src = ? THEN 1 ELSE 0 END) AS pp, SUM(CASE WHEN vip_src = ? AND prueba_hasta > ? THEN 1 ELSE 0 END) AS pr FROM usuarios WHERE vip_hasta > ?', 'paypal', 'paypal', t, t);
     const reg = await one(env, 'SELECT COUNT(*) AS n, SUM(CASE WHEN creado > ? THEN 1 ELSE 0 END) AS sem FROM usuarios WHERE verificado = 1 OR hash IS NOT NULL', t - 7 * DAY);
     return {
       yo: a.email, ver, p, mas: list.length > ADMIN_PAGE,
       usuarios: list.slice(0, ADMIN_PAGE).map(adminRow), historial: hist.results || [],
-      activos: Number(tot?.n) || 0, paypal: Number(tot?.pp) || 0,
+      activos: Number(tot?.n) || 0, paypal: Number(tot?.pp) || 0, prueba: Number(tot?.pr) || 0, // prueba: en la prueba gratis (cuentan en paypal)
       registrados: Number(reg?.n) || 0, nuevosSemana: Number(reg?.sem) || 0,
     };
   },
@@ -1084,6 +1166,14 @@ const routes = {
     const nota = (tt ? (u.tiktok ? `TikTok: @${u.tiktok} → @${tt}` : `TikTok vinculado: @${tt}`) : `TikTok desvinculado: @${u.tiktok}`).slice(0, 80);
     await run(env, 'INSERT INTO regalos (email, dias, hasta, admin, nota, t) VALUES (?, 0, ?, ?, ?, ?)', u.email, Number(u.vip_hasta) || 0, a.email, nota, now());
     return { usuario: adminRow(await byId(env, u.id)) };
+  },
+
+  // Plan que le toca a esta cuenta: con días gratis si aún no usó la prueba; si no, el normal.
+  'GET /api/paypal/plan': async (env, { request }) => {
+    const u = await auth(env, request);
+    const prueba = trialFor(u);
+    const id = await planOrEmpty(env, prueba);
+    return { planId: id, prueba: prueba && !!id, dias: TRIAL_DAYS, price: PRICE };
   },
 
   'POST /api/paypal/activar': async (env, { request, body }) => {

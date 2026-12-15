@@ -10,7 +10,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500&family=Lilita+One&display=swap" />
-<link rel="stylesheet" href="estilos.css?v=10" />
+<link rel="stylesheet" href="estilos.css?v=11" />
 <link rel="stylesheet" href="cuenta.css?v=3" />
 </head>
 <body class="acc">
@@ -107,6 +107,7 @@
         <div>
           <h3>Activa TikZone VIP</h3>
           <div class="amount sm" data-precio-box><b data-precio="{n}">&nbsp;</b><span data-precio="{m} / mes">&nbsp;</span></div>
+          <p class="trial-note" id="pay-prueba" hidden></p>
           <ul class="checks">
             <li>Todos los juegos, también los que vienen</li>
             <li>Overlays, alertas y voz del chat</li>
@@ -114,7 +115,7 @@
           </ul>
         </div>
         <div>
-          <p class="muted small">Paga con PayPal o con tarjeta. El VIP se activa solo en unos segundos.</p>
+          <p class="muted small" id="pay-info">Paga con PayPal o con tarjeta. El VIP se activa solo en unos segundos.</p>
           <div id="paypal-buttons"></div>
           <p class="fine">Al activar el VIP aceptas los <a href="legal.html#terminos">Términos</a> y la <a href="legal.html#reembolsos">política de reembolsos</a>. Tus datos se tratan según la <a href="legal.html#privacidad">política de privacidad</a>.</p>
           <p class="form-msg" id="msg-pago" role="alert"></p>
@@ -155,7 +156,7 @@
 </main>
 
 <div class="toast" id="toast" role="status"></div>
-<script src="app.js?v=8"></script>
-<script src="cuenta.js?v=5"></script>
+<script src="app.js?v=9"></script>
+<script src="cuenta.js?v=6"></script>
 </body>
 </html>
