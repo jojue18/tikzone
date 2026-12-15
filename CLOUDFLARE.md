@@ -7,7 +7,7 @@ Qué hace:
 - **Crear cuenta** con correo y contraseña. Llega un código de 6 dígitos al correo, que se envía con **Resend**.
 - **Continuar con Google**, en la web y en la app.
 - **Olvidé mi contraseña**: llega un código al correo.
-- **VIP de 8 USD/mes con PayPal**. Se activa solo al pagar y se corta solo si la persona deja de pagar, gracias a los webhooks.
+- **VIP mensual con PayPal** (el precio está solo en `PRICE`, al principio de `api.js`; hoy 5 USD/mes). Se activa solo al pagar y se corta solo si la persona deja de pagar, gracias a los webhooks.
 - **La app** entra con la cuenta y solo deja pasar si el VIP está activo. La licencia dura 3 días y se renueva sola.
 - El **panel de admin** (`admin.html`) sigue sirviendo para regalar VIP con códigos.
 

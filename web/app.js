@@ -24,6 +24,19 @@ $$('[data-tiktok]').forEach((a) => { a.href = CONFIG.tiktokUrl; a.target = '_bla
 // con sesión guardada, el botón de la barra lleva a la cuenta
 try { if (localStorage.getItem('tz-web-token') && $('#nav-cuenta')) { $('#nav-cuenta').textContent = 'Mi cuenta'; $('#nav-cuenta').href = 'cuenta.html'; } } catch { /* sin almacenamiento */ }
 
+// ---------- precio del VIP ----------
+// El precio solo está en la API (PRICE en api.js). Cada [data-precio] es una plantilla: {n} = cantidad,
+// {m} = moneda, por ejemplo data-precio="{n} {m} al mes". Los [data-precio-box] esperan ocultos hasta tenerlo.
+if ($('[data-precio]')) {
+  fetch('/api/precio').then((r) => (r.ok ? r.json() : Promise.reject())).then((p) => {
+    const a = Number(p.amount);
+    if (!(a > 0) || !p.currency) throw new Error('precio');
+    const n = a.toLocaleString('es', { minimumFractionDigits: Number.isInteger(a) ? 0 : 2, maximumFractionDigits: 2 });
+    $$('[data-precio]').forEach((el) => { el.textContent = el.dataset.precio.replaceAll('{n}', n).replaceAll('{m}', p.currency); });
+    $$('[data-precio-box]').forEach((el) => el.classList.add('precio-listo'));
+  }).catch(() => $$('[data-precio-box]').forEach((el) => { el.hidden = true; }));
+}
+
 // ---------- aparición al hacer scroll ----------
 const io = new IntersectionObserver((es) => es.forEach((en) => { if (en.isIntersecting) { en.target.classList.add('in'); io.unobserve(en.target); } }), { threshold: 0.12 });
 $$('.sec .card, .sec .gift, .sec-head, .faq details, .band .head2, .band .side, .game2, .soon2 article, .incl li, .steps2 li, .price2, .faq-side, .faq2 details').forEach((el) => { el.classList.add('reveal'); io.observe(el); });

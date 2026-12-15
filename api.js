@@ -8,7 +8,7 @@
 //     /api/google/app hasta que el usuario termina en Google.
 //   - Olvidé mi contraseña: código al correo y contraseña nueva.
 // VIP:
-//   - Suscripción de PayPal de 8 USD/mes. La web manda el subscriptionID; el servidor NO se fía: lo pide a
+//   - Suscripción mensual de PayPal al precio de PRICE. La web manda el subscriptionID; el servidor NO se fía: lo pide a
 //     PayPal con su secreto y comprueba plan, estado y dueño. Los webhooks (firma comprobada con PayPal)
 //     renuevan, cancelan o suspenden.
 //   - La app recibe una licencia firmada con Ed25519 (3 días, se renueva sola). La clave pública está en
@@ -18,7 +18,9 @@
 //
 // Variables (Cloudflare → tu proyecto de Pages → Settings → Variables and Secrets). Ver nube/README.md.
 
-const PRICE = { amount: 8, currency: 'USD' };
+// Precio del VIP al mes: el ÚNICO sitio donde se cambia. De aquí salen el plan de PayPal (al cambiarlo, el
+// servidor crea solo un plan nuevo con este precio) y todos los textos de precio de la web (/api/precio).
+export const PRICE = { amount: 5, currency: 'USD' };
 const APP_LICENSE_DAYS = 3;
 const WEB_TOKEN_DAYS = 7;
 const GRACE_MS = 2 * 864e5; // margen tras la fecha de cobro por si PayPal tarda
@@ -246,7 +248,7 @@ function appLicense(env, u) {
     exp,
   });
 }
-const noVip = () => fail(402, 'Tu cuenta no tiene VIP activo. Actívalo en la web de TikZone (8 USD/mes) y vuelve a entrar.');
+const noVip = () => fail(402, `Tu cuenta no tiene VIP activo. Actívalo en la web de TikZone (${PRICE.amount} ${PRICE.currency}/mes) y vuelve a entrar.`);
 
 // ---------- correos (Resend con dominio propio, o Brevo gratis sin dominio) ----------
 const mailOn = (env) => !!(env.RESEND_API_KEY || env.BREVO_API_KEY);
@@ -339,30 +341,55 @@ async function cancelSub(env, subId, reason) {
   } catch { return false; }
 }
 
-// Plan «TikZone VIP» de 8 USD/mes. Si no está en PAYPAL_PLAN_ID, el servidor lo crea él solo la primera
-// vez (con las credenciales de PayPal) y lo guarda en D1, así no hace falta ejecutar nada a mano.
+// Plan «TikZone VIP» mensual al precio de PRICE. El servidor lo crea él solo la primera vez (con las
+// credenciales de PayPal) y lo guarda en D1, así no hace falta ejecutar nada a mano. La clave lleva el precio:
+// si cambias PRICE, crea otro plan con el precio nuevo, y los de antes siguen valiendo para quien ya estaba
+// suscrito (ver oldPlan). PAYPAL_PLAN_ID fija un plan hecho a mano, pero solo se usa si está activo y cobra
+// lo mismo que PRICE; si no, se ignora, para no cobrar nunca un precio distinto del que enseña la web.
+const planPrefix = (env) => `paypal_plan_${env.PAYPAL_ENV === 'live' ? 'live' : 'sandbox'}_${String(env.PAYPAL_CLIENT_ID || '').slice(0, 12)}`;
+const samePrice = (p) => !!p && Number(p.value) === PRICE.amount && p.currency_code === PRICE.currency;
 let planCache = { k: '', v: '' };
 async function planId(env) {
-  if (env.PAYPAL_PLAN_ID) return env.PAYPAL_PLAN_ID;
   if (!env.PAYPAL_CLIENT_ID || !env.PAYPAL_SECRET) return '';
-  const k = `paypal_plan_${env.PAYPAL_ENV === 'live' ? 'live' : 'sandbox'}_${env.PAYPAL_CLIENT_ID.slice(0, 12)}`;
-  if (planCache.k === k) return planCache.v;
+  const k = `${planPrefix(env)}_${PRICE.amount}${PRICE.currency}`;
+  const ck = `${k}|${env.PAYPAL_PLAN_ID || ''}`;
+  if (planCache.k === ck) return planCache.v;
+  if (env.PAYPAL_PLAN_ID) {
+    const r = await paypal(env, `/v1/billing/plans/${encodeURIComponent(env.PAYPAL_PLAN_ID)}`).catch(() => null);
+    if (!r?.ok) return ''; // PayPal no responde: se vuelve a intentar en la próxima petición
+    const regular = (r.data?.billing_cycles || []).find((c) => c.tenure_type === 'REGULAR');
+    if (r.data?.status === 'ACTIVE' && samePrice(regular?.pricing_scheme?.fixed_price)) {
+      planCache = { k: ck, v: env.PAYPAL_PLAN_ID };
+      return env.PAYPAL_PLAN_ID;
+    }
+    console.warn('PAYPAL_PLAN_ID no está activo o no cobra', PRICE.amount, PRICE.currency, '- se usa el plan automático');
+  }
   const saved = (await one(env, 'SELECT v FROM ajustes WHERE k = ?', k))?.v;
-  if (saved) { planCache = { k, v: saved }; return saved; }
+  if (saved) { planCache = { k: ck, v: saved }; return saved; }
   const prod = await paypal(env, '/v1/catalogs/products', { method: 'POST', body: { name: 'TikZone VIP', description: 'Juegos 3D interactivos para TikTok LIVE', type: 'SERVICE', category: 'SOFTWARE' } });
   if (!prod.data?.id) return '';
   const plan = await paypal(env, '/v1/billing/plans', { method: 'POST', body: {
-    product_id: prod.data.id, name: 'TikZone VIP mensual', description: `TikZone Pro - ${PRICE.amount} USD al mes, cancela cuando quieras`, status: 'ACTIVE',
-    billing_cycles: [{ frequency: { interval_unit: 'MONTH', interval_count: 1 }, tenure_type: 'REGULAR', sequence: 1, total_cycles: 0, pricing_scheme: { fixed_price: { value: String(PRICE.amount), currency_code: 'USD' } } }],
+    product_id: prod.data.id, name: 'TikZone VIP mensual', description: `TikZone Pro - ${PRICE.amount} ${PRICE.currency} al mes, cancela cuando quieras`, status: 'ACTIVE',
+    billing_cycles: [{ frequency: { interval_unit: 'MONTH', interval_count: 1 }, tenure_type: 'REGULAR', sequence: 1, total_cycles: 0, pricing_scheme: { fixed_price: { value: String(PRICE.amount), currency_code: PRICE.currency } } }],
     payment_preferences: { auto_bill_outstanding: true, setup_fee_failure_action: 'CANCEL', payment_failure_threshold: 2 },
   } });
   if (!plan.data?.id) return '';
   await run(env, 'INSERT OR IGNORE INTO ajustes (k, v) VALUES (?, ?)', k, plan.data.id);
   const v = (await one(env, 'SELECT v FROM ajustes WHERE k = ?', k))?.v || plan.data.id; // si dos lo crearon a la vez, gana el primero
-  planCache = { k, v };
+  planCache = { k: ck, v };
   return v;
 }
 const planOrEmpty = (env) => planId(env).catch(() => '');
+
+// ¿Es un plan de TikZone de un precio anterior (creado por el servidor o puesto en PAYPAL_PLAN_ID)?
+// Solo cuenta para suscripciones que ya estaban registradas: así siguen renovando con su precio, pero nadie
+// puede suscribirse ahora a un plan viejo más barato.
+async function oldPlan(env, id) {
+  if (!id) return false;
+  if (id === env.PAYPAL_PLAN_ID) return true;
+  const p = planPrefix(env);
+  return !!(await one(env, 'SELECT 1 AS x FROM ajustes WHERE substr(k, 1, ?) = ? AND v = ?', p.length, p, id));
+}
 
 // Lee la suscripción en PayPal y actualiza el VIP de su dueño. Devuelve el usuario actualizado o null.
 async function syncSubscription(env, subId, expectUid) {
@@ -373,8 +400,8 @@ async function syncSubscription(env, subId, expectUid) {
   const s = r.data;
   const plan = await planId(env);
   if (!plan) fail(503, 'No se pudo verificar el plan de PayPal.');
-  if (s.plan_id !== plan) fail(400, 'La suscripción no es de TikZone VIP.');
   const owner = (await one(env, 'SELECT uid FROM subs WHERE id = ?', subId))?.uid || null;
+  if (s.plan_id !== plan && !(owner && await oldPlan(env, s.plan_id))) fail(400, 'La suscripción no es de TikZone VIP.');
   const uid = s.custom_id || owner;
   if (expectUid && uid !== expectUid) fail(403, 'Esa suscripción pertenece a otra cuenta.');
   if (owner && owner !== uid) fail(403, 'Esa suscripción pertenece a otra cuenta.');
@@ -687,6 +714,8 @@ const routes = {
     return { voces: await azureVoices(env), tendencia: await ttsTrend(env) };
   },
   'GET /api/salud': async (env) => ({ ok: await keys(env).then(() => true, () => false), llaveWeb: !!webSecret(env), paypal: !!(env.PAYPAL_CLIENT_ID && env.PAYPAL_SECRET && await planOrEmpty(env)), google: googleOn(env), discord: discordOn(env), correo: mailOn(env) }),
+  // Precio del VIP para los textos de la web (sale de PRICE, sin base de datos ni PayPal)
+  'GET /api/precio': async () => PRICE,
   // Solo datos públicos: el Client ID de PayPal es público por diseño; los secretos nunca salen
   'GET /api/config': async (env) => ({ paypalClientId: env.PAYPAL_CLIENT_ID || '', paypalPlanId: await planOrEmpty(env), paypalEnv: env.PAYPAL_ENV === 'live' ? 'live' : 'sandbox', price: PRICE, google: googleOn(env), discord: discordOn(env), registro: true, codigoCorreo: mailOn(env), soporte: SUPPORT_URL }),
 

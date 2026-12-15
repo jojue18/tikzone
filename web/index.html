@@ -13,7 +13,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Lilita+One&display=swap" />
-<link rel="stylesheet" href="estilos.css?v=9" />
+<link rel="stylesheet" href="estilos.css?v=10" />
 <link rel="stylesheet" href="portada.css?v=9" />
 </head>
 <body class="portada">
@@ -48,7 +48,7 @@
         <a class="btn primary lg hero-download" href="https://github.com/jojue18/tikzone-releases/releases/latest/download/TikZone-Setup.exe" data-descarga>Descargar para Windows</a>
         <a class="btn ghost lg" href="#juegos">Explorar juegos <span aria-hidden="true">↓</span></a>
       </div>
-      <p class="hero-compat">Windows 10/11 · OBS y TikTok LIVE Studio · <a href="#precio">VIP US$8 al mes</a></p>
+      <p class="hero-compat">Windows 10/11 · OBS y TikTok LIVE Studio · <a href="#precio">VIP <span data-precio="US${n} al mes"></span></a></p>
     </div>
     <nav class="hero-showcase" aria-label="Juegos de TikZone">
       <a class="showcase-game showcase-featured" href="#limpia-el-super">
@@ -178,7 +178,7 @@
     <div class="price2 hud">
       <p class="price-tag">Acceso completo · Sin permanencia</p>
       <p class="plan">TikZone VIP</p>
-      <p class="amount2"><sup class="display">$</sup><b class="display">8</b><span><span class="per">/ mes</span><small>USD, se renueva cada mes</small></span></p>
+      <p class="amount2" data-precio-box><sup class="display">$</sup><b class="display" data-precio="{n}">&nbsp;</b><span><span class="per">/ mes</span><small data-precio="{m}, se renueva cada mes">&nbsp;</small></span></p>
       <ul class="checks">
         <li>Todos los juegos, también los que vienen</li>
         <li>Overlays, alertas de sonido y voz del chat</li>
@@ -229,6 +229,6 @@
   </div>
 </footer>
 
-<script src="app.js?v=10"></script>
+<script src="app.js?v=11"></script>
 </body>
 </html>
